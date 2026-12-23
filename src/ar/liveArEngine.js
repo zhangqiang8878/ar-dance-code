@@ -3,8 +3,10 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { loadDancerModel, createStageFX } from './dancerLoader.js';
 import { VisualPlaneScanner } from './planeScanner.js';
 import { HoloVideoSubject } from './holoVideoSubject.js';
+import { WorldCameraTracker, computeRealCameraFov } from './worldCameraTracker.js';
 
 const DEFAULT_HOLO_VIDEO_URL = './videos/holo-dancer.mp4';
+const EYE_HEIGHT_METERS = 1.48;
 
 export class LiveArEngine {
   constructor({
@@ -14,6 +16,7 @@ export class LiveArEngine {
     audio,
     onCameraStateChange,
     onPlaneScanChange,
+    onWorldStateChange,
     onModelProgress,
     onHoloStatus,
   }) {
@@ -22,11 +25,11 @@ export class LiveArEngine {
     this.audio = audio;
     this.onCameraStateChange = onCameraStateChange || (() => {});
     this.onPlaneScanChange = onPlaneScanChange || (() => {});
+    this.onWorldStateChange = onWorldStateChange || (() => {});
     this.onModelProgress = onModelProgress || (() => {});
     this.onHoloStatus = onHoloStatus || (() => {});
 
     this.subjectType = 'mesh3d'; // 'mesh3d' | 'holoVideo'
-
     this.facingMode = 'environment';
     this.stream = null;
     this.cameraActive = false;
@@ -36,31 +39,32 @@ export class LiveArEngine {
     this.speed = 1.0;
     this.fxEnabled = true;
 
-    // Automatic plane scanning & placement state: 'idle' | 'scanning' | 'placed'
+    // World-space anchoring state ('idle' | 'scanning' | 'placed')
     this.placementState = 'idle';
     this.spawnProgress = 1.0;
-    this.visualAnchorOffset = new THREE.Vector2(0, 0);
 
-    // Smooth transform targets for dancer placement in real-world view
-    this.dancerPos = new THREE.Vector3(0, -0.78, 0);
-    this.targetPos = new THREE.Vector3(0, -0.78, 0);
+    // Fixed World-Space coordinates of the anchored dancer on physical floor y = 0!
+    // NEVER follows the camera when the phone rotates/tilts!
+    this.anchorWorldPos = new THREE.Vector3(0, 0, -2.55);
+    this.targetAnchorPos = new THREE.Vector3(0, 0, -2.55);
+    this.baseFacingYaw = 0; // Faces user at placement moment
+    this.userYawOffset = 0; // Additional user spin from slider / 2-finger twist
+    this.currentYaw = 0;
     this.currentScale = 1.0;
     this.targetScale = 1.0;
-    this.currentRotY = 0;
-    this.targetRotY = 0;
 
-    // Gyroscope parallax state (auto-enabled subtly on compatible devices or toggled)
-    this.gyroEnabled = false;
-    this.gyroBase = null;
-    this.gyroOffset = { x: 0, y: 0 };
-    this._onDeviceOrientation = this._handleDeviceOrientation.bind(this);
+    // Studio fallback orbit yaw when camera is off (desktop without webcam)
+    this.studioOrbitYaw = 0;
 
+    // Unified World-Space 3D Camera Tracker (Hardware 9-axis IMU + Visual Optical-Flow fallback)
+    this.worldTracker = new WorldCameraTracker();
     this.scanner = new VisualPlaneScanner({ overlayCanvas: scannerCanvas });
 
     this.dancer = null;
     this.stageFX = null;
     this.rafId = null;
     this.clock = new THREE.Clock();
+    this.lastGuideEmitMs = 0;
 
     this._initScene();
     this._bindGestures();
@@ -73,9 +77,10 @@ export class LiveArEngine {
 
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(46, w / h, 0.1, 40);
-    this.camera.position.set(0, 0.18, 3.65);
-    this.camera.lookAt(0, 0.06, 0);
+    const realFov = computeRealCameraFov(w, h);
+    this.camera = new THREE.PerspectiveCamera(realFov, w / h, 0.05, 60);
+    // Unified World Space: Camera sits at physical handheld height above floor y = 0
+    this.camera.position.set(0, EYE_HEIGHT_METERS, 0);
 
     this.renderer = new THREE.WebGLRenderer({
       alpha: true,
@@ -95,17 +100,23 @@ export class LiveArEngine {
 
     this.scanner.resize(w, h);
 
-    // Warm studio IBL for natural skin, hair, eye catchlights & clothing
+    // Warm studio IBL for realistic skin, hair, eyes & clothing
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environment = envTex;
     pmrem.dispose();
 
-    const hemi = new THREE.HemisphereLight(0xfff6fa, 0x2e254c, 1.15);
+    const hemi = new THREE.HemisphereLight(0xfff6fa, 0x2e254c, 1.18);
     this.scene.add(hemi);
 
+    // Shadow-casting key light attached to anchorGroup so shadow stays crisp anywhere in 360 deg world!
+    this.anchorGroup = new THREE.Group();
+    this.anchorGroup.position.copy(this.anchorWorldPos);
+    this.scene.add(this.anchorGroup);
+
     const keyLight = new THREE.DirectionalLight(0xfff5ea, 1.9);
-    keyLight.position.set(2.2, 4.5, 3.0);
+    keyLight.position.set(2.0, 4.4, 2.6);
+    keyLight.target = this.anchorGroup;
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 0.5;
@@ -116,28 +127,24 @@ export class LiveArEngine {
     keyLight.shadow.camera.top = d;
     keyLight.shadow.camera.bottom = -d;
     keyLight.shadow.bias = -0.0005;
-    this.scene.add(keyLight);
+    this.anchorGroup.add(keyLight);
 
     const fillFront = new THREE.DirectionalLight(0xfde8ff, 0.52);
-    fillFront.position.set(-1.8, 1.6, 2.4);
-    this.scene.add(fillFront);
+    fillFront.position.set(-1.8, 1.8, 2.2);
+    this.anchorGroup.add(fillFront);
 
     const rimCyan = new THREE.DirectionalLight(0x38e8ff, 0.65);
-    rimCyan.position.set(-2.6, 2.0, -2.2);
-    this.scene.add(rimCyan);
+    rimCyan.position.set(-2.4, 2.0, -2.0);
+    this.anchorGroup.add(rimCyan);
 
     const rimPink = new THREE.DirectionalLight(0xff4fd8, 0.55);
-    rimPink.position.set(2.4, 1.5, -2.2);
-    this.scene.add(rimPink);
+    rimPink.position.set(2.2, 1.6, -2.2);
+    this.anchorGroup.add(rimPink);
 
-    // Anchor group holds dancer, real shadow catcher, and glowing AR stage ring
-    this.anchorGroup = new THREE.Group();
-    this.anchorGroup.position.copy(this.dancerPos);
-    this.scene.add(this.anchorGroup);
-
+    // Real floor shadow catcher at y = 0 beneath the anchored dancer
     this.shadowPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(5, 5),
-      new THREE.ShadowMaterial({ opacity: 0.38 })
+      new THREE.ShadowMaterial({ opacity: 0.4 })
     );
     this.shadowPlane.rotation.x = -Math.PI / 2;
     this.shadowPlane.position.y = 0;
@@ -147,12 +154,60 @@ export class LiveArEngine {
     this.stageFX = createStageFX({ radius: 0.62 });
     this.anchorGroup.add(this.stageFX.group);
 
-    // WebGL Transparent Video Hologram Subject (Chroma-Key / Alpha-Split / On-Device AI Person Matte)
+    // WebGL Transparent Video Hologram Subject (Chroma-Key / Alpha-Split / AI Portrait Matte)
     this.holoVideo = new HoloVideoSubject({
       targetHeight: 1.66,
       onStatus: this.onHoloStatus,
     });
     this.anchorGroup.add(this.holoVideo.group);
+
+    // True 3D Floor Plane Scanning Reticle (slides along physical floor y = 0 in real perspective!)
+    this.floorReticle3D = this._createFloorReticle3D();
+    this.floorReticle3D.visible = false;
+    this.scene.add(this.floorReticle3D);
+  }
+
+  _createFloorReticle3D() {
+    const group = new THREE.Group();
+
+    const outer = new THREE.Mesh(
+      new THREE.RingGeometry(0.46, 0.54, 64).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        color: 0x38e8ff,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+      })
+    );
+    outer.position.y = 0.01;
+    group.add(outer);
+
+    const inner = new THREE.Mesh(
+      new THREE.RingGeometry(0.18, 0.24, 48).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        color: 0xff4fd8,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+      })
+    );
+    inner.position.y = 0.012;
+    group.add(inner);
+
+    const grid = new THREE.GridHelper(1.5, 6, 0x38e8ff, 0x8b5cf6);
+    grid.position.y = 0.008;
+    grid.material.transparent = true;
+    grid.material.opacity = 0.42;
+    group.add(grid);
+
+    const dot = new THREE.Mesh(
+      new THREE.CircleGeometry(0.055, 24).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xffd166 })
+    );
+    dot.position.y = 0.015;
+    group.add(dot);
+
+    return group;
   }
 
   async setSubjectType(type) {
@@ -189,7 +244,7 @@ export class LiveArEngine {
 
   async loadModel(url) {
     const loaded = await loadDancerModel(url, {
-      targetHeight: 1.68,
+      targetHeight: 1.66,
       onProgress: this.onModelProgress,
     });
 
@@ -217,7 +272,23 @@ export class LiveArEngine {
     return this.dancer.switchDance(index);
   }
 
-  async activate({ autoCamera = true, autoScanPlane = true } = {}) {
+  /**
+   * Requests iOS 13+ DeviceOrientation permission (must be invoked from a click/tap)
+   * AND starts the real camera + world-space sensor fusion + automatic plane scan!
+   */
+  async startSpatialExperience({ fromUserGesture = false, autoScanPlane = true } = {}) {
+    if (fromUserGesture) {
+      await this.worldTracker.requestImuPermission();
+    }
+    this.worldTracker.start();
+    const ok = await this.startCamera({ autoScanPlane });
+    if (!ok) {
+      this._enterStudioFallback();
+    }
+    return ok;
+  }
+
+  async activate({ autoCamera = true, autoScanPlane = true, fromUserGesture = false } = {}) {
     this.isActive = true;
     this.renderer.domElement.style.display = 'block';
     this.resize();
@@ -225,13 +296,9 @@ export class LiveArEngine {
     this._startLoop();
 
     if (autoCamera) {
-      const ok = await this.startCamera({ autoScanPlane });
-      if (!ok) {
-        // Fallback: show dancer immediately on studio stage when no camera is available
-        this._showImmediatelyWithoutScan();
-      }
+      await this.startSpatialExperience({ fromUserGesture, autoScanPlane });
     } else {
-      this._showImmediatelyWithoutScan();
+      this._enterStudioFallback();
     }
   }
 
@@ -239,64 +306,70 @@ export class LiveArEngine {
     this.isActive = false;
     this._stopLoop();
     this.scanner.stop();
+    this.worldTracker.stop();
     this.holoVideo.setVisible(false);
+    this.floorReticle3D.visible = false;
     this.stopCamera();
-    this.disableGyro();
     this.renderer.domElement.style.display = 'none';
   }
 
-  _showImmediatelyWithoutScan() {
+  _enterStudioFallback() {
     this.scanner.stop();
     this.placementState = 'placed';
     this.spawnProgress = 1;
+    this.floorReticle3D.visible = false;
+    this.anchorWorldPos.set(0, 0, -2.85);
+    this.targetAnchorPos.copy(this.anchorWorldPos);
+    this.baseFacingYaw = 0;
+    this.anchorGroup.position.copy(this.anchorWorldPos);
     this.anchorGroup.visible = true;
     this.onPlaneScanChange({ state: 'idle', progress: 1, featureCount: 0 });
+    this.onWorldStateChange({
+      visible: true,
+      direction: 'center',
+      label: '',
+      sensorMode: 'studio',
+    });
   }
 
   /**
-   * Begins automatic camera surface feature scanning and hides the dancer until
-   * a horizontal plane is detected and auto-locked.
+   * Starts automatic camera floor plane scanning with a true 3D perspective floor reticle.
    */
   startAutoPlaneScan() {
     if (!this.cameraActive) {
-      this._showImmediatelyWithoutScan();
+      this._enterStudioFallback();
       return;
     }
     this.placementState = 'scanning';
     this.spawnProgress = 0;
-    this.visualAnchorOffset.set(0, 0);
     this.anchorGroup.visible = false;
+    this.floorReticle3D.visible = true;
     this.scanner.startScan();
     this.onPlaneScanChange({ state: 'scanning', progress: 0, featureCount: 0 });
   }
 
   /**
-   * Immediately locks and places the dancer onto the current scanned surface centroid.
+   * Places the 3D subject permanently at a fixed World-Space point on physical floor y = 0.
+   * From this moment on, rotating/tilting the phone rotates ONLY the camera — the dancer
+   * remains stationary in the real world!
    */
-  _autoPlaceOnPlane(centroid, featureCount) {
-    // Convert normalized screen centroid [0..1] to 3D plane placement coordinates
-    const ndcX = (centroid.x - 0.5) * 2;
-    const ndcY = -(centroid.y - 0.5) * 2;
+  placeAtWorldPoint(worldPoint, featureCount = 0, { animatePop = true } = {}) {
+    this.targetAnchorPos.set(worldPoint.x, 0, worldPoint.z);
+    this.anchorWorldPos.copy(this.targetAnchorPos);
 
-    // Project onto z = 0 plane at camera distance 3.35
-    const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
-    const halfH = Math.tan(vFovRad / 2) * this.camera.position.z;
-    const halfW = halfH * this.camera.aspect;
-
-    const placeX = THREE.MathUtils.clamp(ndcX * halfW * 0.52, -0.48, 0.48);
-    const placeY = THREE.MathUtils.clamp(ndcY * halfH * 0.65 - 0.34, -0.96, -0.70);
-
-    this.targetPos.set(placeX, placeY, 0);
-    this.dancerPos.copy(this.targetPos);
-    this.targetScale = 1.0;
-    this.currentScale = 0.05;
-    this.targetRotY = 0;
-    this.currentRotY = 0;
-    this.visualAnchorOffset.set(0, 0);
+    // Orient dancer upright on world Y, facing the camera's world position
+    this.baseFacingYaw = Math.atan2(
+      this.camera.position.x - worldPoint.x,
+      this.camera.position.z - worldPoint.z
+    );
+    this.userYawOffset = 0;
+    this.currentYaw = this.baseFacingYaw;
+    this.targetScale = this.currentScale < 0.2 ? 1.0 : this.targetScale;
 
     this.placementState = 'placed';
-    this.spawnProgress = 0.02;
+    this.floorReticle3D.visible = false;
     this.anchorGroup.visible = true;
+    this.spawnProgress = animatePop ? 0.02 : 1.0;
 
     try {
       navigator.vibrate?.(35);
@@ -306,7 +379,17 @@ export class LiveArEngine {
       state: 'locked',
       progress: 1,
       featureCount,
+      sensorMode: this.worldTracker.sensorMode,
     });
+  }
+
+  /**
+   * Relocates the anchored dancer cleanly onto the floor in front of wherever the user
+   * is currently looking (handy after looking 180 deg away!).
+   */
+  placeInFrontOfCamera() {
+    const hit = this.worldTracker.raycastFloorPlane(this.camera, 0, -0.18, 0);
+    this.placeAtWorldPoint(hit.point, this.scanner.features.length, { animatePop: false });
   }
 
   async startCamera({ autoScanPlane = true } = {}) {
@@ -318,7 +401,7 @@ export class LiveArEngine {
       return false;
     }
 
-    this.onCameraStateChange('requesting', '正在开启手机实景相机并自动扫描平面特征...');
+    this.onCameraStateChange('requesting', '正在开启手机实景相机与空间定位...');
 
     const tryConstraints = [
       {
@@ -329,14 +412,8 @@ export class LiveArEngine {
           height: { ideal: 720 },
         },
       },
-      {
-        audio: false,
-        video: { facingMode: this.facingMode },
-      },
-      {
-        audio: false,
-        video: true,
-      },
+      { audio: false, video: { facingMode: this.facingMode } },
+      { audio: false, video: true },
     ];
 
     let stream = null;
@@ -357,8 +434,8 @@ export class LiveArEngine {
       this.cameraActive = false;
       const msg =
         lastError?.name === 'NotAllowedError' || lastError?.name === 'PermissionDeniedError'
-          ? '未授予相机权限，请点击上方按钮开启相机以扫描实景平面'
-          : '未检测到可用摄像头（已切换为 3D 舞台模式，请用手机扫码体验实景平面扫描）';
+          ? '未授予相机权限，请点击上方按钮开启实景空间 AR'
+          : '未检测到可用摄像头（已切换为 3D 舞台预览模式，请用手机扫码体验真实空间 AR）';
       this.onCameraStateChange('denied', msg);
       return false;
     }
@@ -373,13 +450,14 @@ export class LiveArEngine {
     } catch {}
 
     this.cameraActive = true;
+    this.camera.position.set(0, EYE_HEIGHT_METERS, 0);
+    this.worldTracker.start();
     this.onCameraStateChange('active', '');
 
-    // Automatically scan camera surface features & auto-place 3D dancer on default startup!
     if (autoScanPlane) {
       this.startAutoPlaneScan();
     } else {
-      this._showImmediatelyWithoutScan();
+      this.placeInFrontOfCamera();
     }
 
     return true;
@@ -423,85 +501,61 @@ export class LiveArEngine {
   }
 
   setRotationDegrees(deg) {
-    this.targetRotY = THREE.MathUtils.degToRad(deg);
+    this.userYawOffset = THREE.MathUtils.degToRad(deg);
   }
 
   resetTransform() {
-    this.targetPos.set(0, -0.78, 0);
-    this.visualAnchorOffset.set(0, 0);
     this.targetScale = 1.0;
-    this.targetRotY = 0;
-    this.gyroBase = null;
-  }
-
-  async toggleGyro() {
-    if (this.gyroEnabled) {
-      this.disableGyro();
-      return false;
-    }
-    return await this.enableGyro();
-  }
-
-  async enableGyro() {
-    if (typeof window.DeviceOrientationEvent === 'undefined') {
-      return false;
-    }
-    try {
-      if (typeof DeviceOrientationEvent.requestPermission === 'function') {
-        const perm = await DeviceOrientationEvent.requestPermission();
-        if (perm !== 'granted') return false;
-      }
-      this.gyroBase = null;
-      this.gyroEnabled = true;
-      window.addEventListener('deviceorientation', this._onDeviceOrientation, true);
-      return true;
-    } catch {
-      return false;
+    this.userYawOffset = 0;
+    if (this.cameraActive) {
+      this.placeInFrontOfCamera();
+    } else {
+      this.targetAnchorPos.set(0, 0, -2.85);
+      this.studioOrbitYaw = 0;
     }
   }
 
-  disableGyro() {
-    this.gyroEnabled = false;
-    this.gyroBase = null;
-    this.gyroOffset = { x: 0, y: 0 };
-    window.removeEventListener('deviceorientation', this._onDeviceOrientation, true);
-  }
-
-  _handleDeviceOrientation(e) {
-    if (e.beta == null || e.gamma == null) return;
-    if (!this.gyroBase) {
-      this.gyroBase = { beta: e.beta, gamma: e.gamma };
-      return;
-    }
-    const dGamma = THREE.MathUtils.clamp(e.gamma - this.gyroBase.gamma, -35, 35);
-    const dBeta = THREE.MathUtils.clamp(e.beta - this.gyroBase.beta, -30, 30);
-    this.gyroOffset.x = THREE.MathUtils.degToRad(dGamma) * 0.72;
-    this.gyroOffset.y = THREE.MathUtils.degToRad(dBeta) * 0.45;
+  /**
+   * Re-requests iOS hardware orientation permission if user previously skipped it,
+   * and returns the active sensor mode ('imu' | 'visual').
+   */
+  async ensureImuActive() {
+    const granted = await this.worldTracker.requestImuPermission();
+    this.worldTracker.start();
+    return granted;
   }
 
   _bindGestures() {
     const el = this.renderer.domElement;
     const pointers = new Map();
-    let lastSingle = null;
+    let downPos = null;
+    let dragged = false;
     let lastPinchDist = null;
     let lastPinchAngle = null;
-    let lastTapTime = 0;
+    let lastSingle = null;
     let isRightMouse = false;
 
     const getTwo = () => Array.from(pointers.values()).slice(0, 2);
 
+    const screenToNdc = (clientX, clientY) => {
+      const rect = el.getBoundingClientRect();
+      return {
+        x: ((clientX - rect.left) / rect.width) * 2 - 1,
+        y: -((clientY - rect.top) / rect.height) * 2 + 1,
+      };
+    };
+
     el.addEventListener('pointerdown', (e) => {
       if (!this.isActive) return;
 
-      // Tap during plane scan lets the user manually confirm placement immediately at tapped point
+      // Tap during plane scan places immediately at the 3D floor intersection of the tapped pixel
       if (this.placementState === 'scanning') {
-        const rect = el.getBoundingClientRect();
-        const nx = THREE.MathUtils.clamp((e.clientX - rect.left) / rect.width, 0.2, 0.8);
-        const ny = THREE.MathUtils.clamp((e.clientY - rect.top) / rect.height, 0.45, 0.82);
+        const ndc = screenToNdc(e.clientX, e.clientY);
+        const hit = this.worldTracker.raycastFloorPlane(this.camera, ndc.x, ndc.y, 0);
         this.scanner.state = 'locked';
         this.scanner.progress = 1;
         this.scanner.lockFlash = 1;
-        this._autoPlaceOnPlane({ x: nx, y: ny }, this.scanner.features.length);
+        this.placeAtWorldPoint(hit.point, this.scanner.features.length, { animatePop: true });
         return;
       }
 
@@ -510,13 +564,11 @@ export class LiveArEngine {
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
       if (pointers.size === 1) {
-        const now = performance.now();
-        if (now - lastTapTime < 280) {
-          this.resetTransform();
-        }
-        lastTapTime = now;
+        downPos = { x: e.clientX, y: e.clientY };
         lastSingle = { x: e.clientX, y: e.clientY };
+        dragged = false;
       } else if (pointers.size === 2) {
+        dragged = true;
         const [a, b] = getTwo();
         lastPinchDist = Math.hypot(b.x - a.x, b.y - a.y);
         lastPinchAngle = Math.atan2(b.y - a.y, b.x - a.x);
@@ -532,12 +584,22 @@ export class LiveArEngine {
         const dy = e.clientY - lastSingle.y;
         lastSingle = { x: e.clientX, y: e.clientY };
 
-        if (isRightMouse || e.shiftKey) {
-          this.targetRotY += dx * 0.012;
-        } else {
-          const factor = 0.0042 / Math.max(0.55, Math.min(1.6, this.targetScale));
-          this.targetPos.x = THREE.MathUtils.clamp(this.targetPos.x + dx * factor, -1.6, 1.6);
-          this.targetPos.y = THREE.MathUtils.clamp(this.targetPos.y - dy * factor, -1.7, 0.55);
+        if (downPos && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 8) {
+          dragged = true;
+        }
+
+        if (!this.cameraActive) {
+          // Studio fallback (no camera): drag rotates around the dancer cleanly
+          this.studioOrbitYaw += dx * 0.01;
+        } else if (isRightMouse || e.shiftKey) {
+          this.userYawOffset += dx * 0.012;
+        } else if (dragged) {
+          // Slide anchored dancer smoothly along the physical 3D floor plane y = 0!
+          const ndc = screenToNdc(e.clientX, e.clientY);
+          const hit = this.worldTracker.raycastFloorPlane(this.camera, ndc.x, ndc.y, 0);
+          if (hit.hitFloor) {
+            this.targetAnchorPos.set(hit.point.x, 0, hit.point.z);
+          }
         }
       } else if (pointers.size >= 2) {
         const [a, b] = getTwo();
@@ -546,13 +608,13 @@ export class LiveArEngine {
 
         if (lastPinchDist && dist > 10) {
           const ratio = dist / lastPinchDist;
-          this.targetScale = THREE.MathUtils.clamp(this.targetScale * ratio, 0.35, 2.5);
+          this.targetScale = THREE.MathUtils.clamp(this.targetScale * ratio, 0.35, 2.2);
         }
         if (lastPinchAngle !== null) {
           let dAngle = angle - lastPinchAngle;
           if (dAngle > Math.PI) dAngle -= Math.PI * 2;
           if (dAngle < -Math.PI) dAngle += Math.PI * 2;
-          this.targetRotY += dAngle * 1.15;
+          this.userYawOffset += dAngle * 1.15;
         }
         lastPinchDist = dist;
         lastPinchAngle = angle;
@@ -560,6 +622,25 @@ export class LiveArEngine {
     });
 
     const release = (e) => {
+      // Quick clean tap on the real floor relocates the world-anchored dancer right to that spot!
+      if (
+        this.cameraActive &&
+        this.placementState === 'placed' &&
+        pointers.size === 1 &&
+        !dragged &&
+        downPos
+      ) {
+        const ndc = screenToNdc(e.clientX, e.clientY);
+        const hit = this.worldTracker.raycastFloorPlane(this.camera, ndc.x, ndc.y, 0);
+        if (hit.hitFloor) {
+          this.targetAnchorPos.set(hit.point.x, 0, hit.point.z);
+          this.baseFacingYaw = Math.atan2(
+            this.camera.position.x - hit.point.x,
+            this.camera.position.z - hit.point.z
+          );
+        }
+      }
+
       pointers.delete(e.pointerId);
       if (pointers.size < 2) {
         lastPinchDist = null;
@@ -570,6 +651,7 @@ export class LiveArEngine {
         lastSingle = { x: only.x, y: only.y };
       } else {
         lastSingle = null;
+        downPos = null;
       }
     };
 
@@ -583,7 +665,7 @@ export class LiveArEngine {
         if (!this.isActive || this.placementState === 'scanning') return;
         e.preventDefault();
         const delta = e.deltaY > 0 ? 0.92 : 1.08;
-        this.targetScale = THREE.MathUtils.clamp(this.targetScale * delta, 0.35, 2.5);
+        this.targetScale = THREE.MathUtils.clamp(this.targetScale * delta, 0.35, 2.2);
       },
       { passive: false }
     );
@@ -592,6 +674,7 @@ export class LiveArEngine {
   resize() {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
+    this.camera.fov = computeRealCameraFov(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -606,42 +689,57 @@ export class LiveArEngine {
 
       const dt = Math.min(this.clock.getDelta(), 0.05);
 
-      // Run low-power visual plane-feature scanning & surface anchoring when camera is live
       if (this.cameraActive) {
+        // 1. Update visual corner/flow scanner on live rear camera frames
         const scan = this.scanner.update(this.videoEl, {
           mirrored: this.facingMode === 'user',
         });
 
+        // 2. If hardware IMU is unavailable, integrate real background optical-flow into camera quaternion
+        if (!this.worldTracker.imuReceived && (scan.flowDelta.dx || scan.flowDelta.dy)) {
+          this.worldTracker.feedVisualFlow(
+            scan.flowDelta.dx,
+            scan.flowDelta.dy,
+            this.camera.fov,
+            this.camera.aspect
+          );
+        }
+
+        // 3. Drive Three.js camera 1:1 with physical phone world orientation (Unified World Coordinate System!)
+        this.camera.position.set(0, EYE_HEIGHT_METERS, 0);
+        this.worldTracker.applyToCamera(this.camera, dt);
+        this.camera.updateMatrixWorld();
+
+        // 4. Handle automatic floor plane scanning -> 3D reticle glides on floor y=0 -> auto-anchors in world space!
         if (this.placementState === 'scanning') {
+          const ndcX = (scan.planeCentroid.x - 0.5) * 2;
+          const ndcY = -(scan.planeCentroid.y - 0.5) * 2;
+          const hit = this.worldTracker.raycastFloorPlane(this.camera, ndcX, ndcY, 0);
+          this.floorReticle3D.position.copy(hit.point);
+          this.floorReticle3D.rotation.y += dt * 1.1;
+          this.floorReticle3D.visible = true;
+
           if (scan.justLocked) {
-            this._autoPlaceOnPlane(scan.planeCentroid, scan.featureCount);
+            this.placeAtWorldPoint(hit.point, scan.featureCount, { animatePop: true });
           } else {
             this.onPlaneScanChange({
               state: 'scanning',
               progress: scan.progress,
               featureCount: scan.featureCount,
+              sensorMode: this.worldTracker.sensorMode,
             });
           }
-        } else if (this.placementState === 'placed' && (scan.flowDelta.dx || scan.flowDelta.dy)) {
-          // Gentle visual-inertial surface anchoring against background optical flow
-          this.visualAnchorOffset.x = THREE.MathUtils.clamp(
-            this.visualAnchorOffset.x + scan.flowDelta.dx * 1.45,
-            -0.55,
-            0.55
-          );
-          this.visualAnchorOffset.y = THREE.MathUtils.clamp(
-            this.visualAnchorOffset.y - scan.flowDelta.dy * 1.1,
-            -0.35,
-            0.35
-          );
         }
+      } else {
+        // No-camera desktop studio preview mode
+        this.floorReticle3D.visible = false;
+        this.camera.position.set(0, 1.15, 0.2);
+        this.camera.lookAt(0, 0.88, -2.85);
+        this.camera.updateMatrixWorld();
       }
 
-      // Gently relax accumulated optical-flow drift so dancer never wanders out of frame
-      this.visualAnchorOffset.multiplyScalar(Math.pow(0.92, dt * 10));
-
+      // 5. Update dancer animation / hologram video
       const pulse = this.audio ? this.audio.getBeatPulse() : 0;
-
       if (this.subjectType === 'mesh3d') {
         if (this.dancer?.mixer && !this.isPaused && this.anchorGroup.visible) {
           this.dancer.mixer.update(dt * this.speed);
@@ -650,7 +748,7 @@ export class LiveArEngine {
         this.holoVideo.update(dt, pulse);
       }
 
-      // Smooth elastic pop-in right after automatic plane lock
+      // 6. Smooth elastic pop-in and floor relocation ONLY when user drags/taps (never follows camera!)
       if (this.placementState === 'placed' && this.spawnProgress < 1) {
         this.spawnProgress = Math.min(1, this.spawnProgress + dt * 2.8);
       }
@@ -661,27 +759,37 @@ export class LiveArEngine {
       };
       const spawnScale = this.spawnProgress >= 1 ? 1 : Math.max(0.02, easeOutBack(this.spawnProgress));
 
-      const lerpFactor = Math.min(1, dt * 12);
-      this.dancerPos.lerp(this.targetPos, lerpFactor);
+      const lerpFactor = Math.min(1, dt * 10);
+      this.anchorWorldPos.lerp(this.targetAnchorPos, lerpFactor);
       this.currentScale = THREE.MathUtils.lerp(this.currentScale, this.targetScale, lerpFactor);
-      this.currentRotY = THREE.MathUtils.lerp(this.currentRotY, this.targetRotY, lerpFactor);
 
-      this.anchorGroup.position.set(
-        this.dancerPos.x + this.visualAnchorOffset.x,
-        this.dancerPos.y + this.visualAnchorOffset.y,
-        this.dancerPos.z
-      );
+      const targetYaw = this.cameraActive
+        ? this.baseFacingYaw + this.userYawOffset
+        : this.studioOrbitYaw + this.userYawOffset;
+      this.currentYaw = THREE.MathUtils.lerp(this.currentYaw, targetYaw, lerpFactor);
+
+      this.anchorGroup.position.copy(this.anchorWorldPos);
       this.anchorGroup.scale.setScalar(this.currentScale * spawnScale);
-      this.anchorGroup.rotation.y = this.currentRotY;
-
-      const targetCamX = this.gyroEnabled ? Math.sin(this.gyroOffset.x) * 0.75 : 0;
-      const targetCamY = 0.18 + (this.gyroEnabled ? this.gyroOffset.y * 0.45 : 0);
-      this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, targetCamX, Math.min(1, dt * 7));
-      this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, targetCamY, Math.min(1, dt * 7));
-      this.camera.lookAt(0, 0.08, 0);
+      this.anchorGroup.rotation.y = this.currentYaw;
 
       if (this.stageFX) {
         this.stageFX.update(dt, pulse);
+      }
+
+      // 7. Emit off-screen directional radar cue when user looks away from the anchored dancer!
+      const now = performance.now();
+      if (this.cameraActive && this.placementState === 'placed' && now - this.lastGuideEmitMs > 90) {
+        this.lastGuideEmitMs = now;
+        const chestWorld = new THREE.Vector3(
+          this.anchorWorldPos.x,
+          0.9 * this.currentScale,
+          this.anchorWorldPos.z
+        );
+        const guide = this.worldTracker.getOffscreenGuide(chestWorld, this.camera);
+        this.onWorldStateChange({
+          ...guide,
+          sensorMode: this.worldTracker.sensorMode,
+        });
       }
 
       this.renderer.render(this.scene, this.camera);
@@ -751,7 +859,7 @@ export class LiveArEngine {
     ctx.shadowColor = 'rgba(0,0,0,0.65)';
     ctx.shadowBlur = 8;
     ctx.textAlign = 'right';
-    ctx.fillText('AR 实景三维真人热舞', outW - pad, outH - pad);
+    ctx.fillText('AR 实景三维空间热舞', outW - pad, outH - pad);
     ctx.restore();
 
     return out.toDataURL('image/png');

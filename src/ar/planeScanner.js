@@ -397,7 +397,7 @@ export class VisualPlaneScanner {
       }
     }
 
-    // 3. Draw glowing AR SLAM feature markers (+ / diamond) on every real visual corner
+    // 3. Draw glowing AR SLAM feature markers (+ / dot) on every real visual corner
     const pulse = 0.5 + 0.5 * Math.sin(now * 0.008);
     for (const p of pts) {
       const r = Math.max(3, W * 0.0065) * (0.85 + 0.25 * pulse);
@@ -415,45 +415,6 @@ export class VisualPlaneScanner {
       ctx.lineTo(p.x, p.y + r * 1.4);
       ctx.stroke();
     }
-
-    // 4. Draw perspective horizontal plane target reticle at detected plane centroid
-    const cx = this.smoothedCentroid.x * W;
-    const cy = this.smoothedCentroid.y * H;
-    const rx = Math.min(W, H) * (this.state === 'locked' ? 0.26 + (1 - this.lockFlash) * 0.14 : 0.22);
-    const ry = rx * 0.34; // Foreshortened ellipse representing horizontal floor/table plane
-
-    // Perspective plane wireframe grid inside ellipse
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.strokeStyle = this.state === 'locked' ? 'rgba(56, 232, 255, 0.85)' : 'rgba(255, 79, 216, 0.72)';
-    ctx.lineWidth = Math.max(2, W * 0.004);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Scanning progress arc around ellipse
-    ctx.strokeStyle = '#38e8ff';
-    ctx.lineWidth = Math.max(3.5, W * 0.007);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx * 1.12, ry * 1.12, 0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * this.progress);
-    ctx.stroke();
-
-    // Inner cross & horizontal radar lines
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
-    ctx.lineWidth = Math.max(1.2, W * 0.0025);
-    ctx.beginPath();
-    ctx.moveTo(-rx * 0.75, 0);
-    ctx.lineTo(rx * 0.75, 0);
-    ctx.moveTo(0, -ry * 0.75);
-    ctx.lineTo(0, ry * 0.75);
-    ctx.stroke();
-
-    // Center lock dot
-    ctx.fillStyle = this.state === 'locked' ? '#38e8ff' : '#ffd166';
-    ctx.beginPath();
-    ctx.arc(0, 0, Math.max(4, W * 0.01), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
 
     ctx.restore();
   }

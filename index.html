@@ -70,6 +70,43 @@
     <!-- Status Toast -->
     <div id="status-toast" class="status-toast" aria-live="polite"></div>
 
+    <!-- Off-Screen World-Space Directional Radar (proves dancer stays stationary when you turn away!) -->
+    <div id="offscreen-radar" class="offscreen-radar hidden">
+      <span id="offscreen-radar-text">◀ 舞者在左侧</span>
+      <button id="btn-summon-here" class="radar-summon-btn">放到眼前</button>
+    </div>
+
+    <!-- True Spatial AR Sensor / WebXR Launch Gate (shown on iOS 13+ IMU permission or Android WebXR ARCore) -->
+    <div id="ar-launch-gate" class="ar-launch-gate hidden">
+      <div class="launch-card">
+        <div class="launch-badge" id="launch-badge">TRUE WORLD-SPACE AR</div>
+        <h2 id="launch-title">开启真实空间 AR 定位</h2>
+        <p id="launch-desc">将虚拟 3D 真人舞者与您的手机物理空间坐标系统一：转动或移动手机查看时，舞者将相对现实环境保持静止！</p>
+        <button id="btn-launch-primary" class="launch-primary-btn">🚀 启动实景空间 AR</button>
+        <button id="btn-launch-secondary" class="launch-secondary-btn hidden">改用通用空间传感器模式</button>
+      </div>
+    </div>
+
+    <!-- WebXR 6DoF DOM Overlay HUD (visible inside hardware ARCore WebXR immersive-ar session) -->
+    <div id="xr-dom-overlay" class="xr-dom-overlay hidden">
+      <div class="xr-top-bar">
+        <span class="xr-badge">ARCore 6DoF 真实空间锚定</span>
+        <button id="btn-xr-exit" class="xr-exit-btn">退出 AR</button>
+      </div>
+      <div id="xr-status-pill" class="xr-status-pill">请缓慢移动手机扫描桌面或地面...</div>
+      <div class="xr-bottom-bar">
+        <div class="xr-dance-row">
+          <button class="xr-chip active" data-xr-dance="0">💃 桑巴</button>
+          <button class="xr-chip" data-xr-dance="1">🔥 街舞</button>
+          <button class="xr-chip" data-xr-dance="2">✨ 魅舞</button>
+        </div>
+        <div class="xr-action-row">
+          <button id="btn-xr-scale" class="xr-action-btn">比例：桌面版</button>
+          <button id="btn-xr-rescan" class="xr-action-btn">重扫平面</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Auto Plane Feature Scanner HUD Banner (Mode 1 auto-scan on startup) -->
     <div id="plane-scan-hud" class="plane-scan-hud hidden">
       <div class="plane-scan-pill">
@@ -190,9 +227,9 @@
           <span class="dock-label">光效</span>
         </button>
 
-        <button id="btn-gyro" class="dock-btn" title="切换陀螺仪体感视角">
-          <span class="dock-icon">🧭</span>
-          <span class="dock-label">体感</span>
+        <button id="btn-gyro" class="dock-btn active" title="空间定位传感器 / 一键放到眼前">
+          <span class="dock-icon" id="icon-sensor">🧭</span>
+          <span class="dock-label" id="label-sensor">空间锁定</span>
         </button>
 
         <button id="btn-upload" class="dock-btn" title="替换自定义 3D 模型 (.glb) 或全息真人视频 (.mp4)">
@@ -249,11 +286,10 @@
         </div>
         <div class="help-body">
           <ul class="help-list">
-            <li><strong>实景平面 AR（默认，仿 AR Code 低功耗 SLAM）</strong>：打开后自动启动相机实时提取桌面/地面角点特征与光流平面，识别完成后<strong>自动放置真人 3D 全身舞者</strong>并持续进行视觉锚定；点击右上角扫描图标可随时重新扫描新平面。</li>
-            <li><strong>3 套全身真人舞蹈切换</strong>：支持在「桑巴热舞 / 潮流街舞 / 律动魅舞」之间平滑过渡切换，并可一键开启节拍音乐与 AR 实景合影。</li>
-            <li><strong>全息真人（WebGL 透明视频 / AI 抠人像）</strong>：支持内置真人绿幕热舞示范，或点右下角「传视频」导入手机相册中<strong>任意真人实拍 / AI 生成的跳舞视频（可灵/即梦/Runway 等）</strong>——支持绿幕、蓝幕、黑底、左右透明通道 MP4 与 <strong>端侧 AI 实时抠像（无需绿幕）</strong>，实时变为实景 AR 立体全息舞者！</li>
-            <li><strong>卡片追踪（MindAR 6DoF）</strong>：对准下方 AR 追踪卡片，真人舞者将实时锁定站在卡片上跳舞。</li>
-            <li><strong>系统空间 AR（ARKit / ARCore）</strong>：在 iOS Safari 或支持 ARCore 的安卓浏览器中启动原生系统空间锚定，可 360° 绕行观看。</li>
+            <li><strong>真正统一空间坐标系 AR</strong>：支持 <strong>Android ARCore 硬件 6DoF WebXR</strong>（可真正 360° 走动环绕观看），以及全平台 <strong>9 轴硬件陀螺仪 + 视觉光流空间相机融合</strong>（手机转动/俯仰时虚拟相机与实景 1:1 同步旋转，3D 舞者相对实景地面保持静止，移开镜头舞者会离开画面并显示方位提示！）。</li>
+            <li><strong>3D 热舞 &amp; 全息真人</strong>：默认内置写实全身 3D 女舞者（3 套全身舞蹈平滑切换）；切换到「全息真人」可支持绿幕/蓝幕/黑底/透明通道/端侧 AI 抠任意视频。</li>
+            <li><strong>卡片追踪（MindAR 6DoF）</strong>：对准下方 AR 追踪卡片，真人舞者将实时锁定站在卡片上跳舞（支持任意方向 6DoF 移动观看）。</li>
+            <li><strong>空间 AR（iOS ARKit Quick Look / Android Scene Viewer）</strong>：iPhone 用户点击「空间AR」可一键进入 Apple 原生 ARKit 6DoF 地面锚定绕行模式！</li>
           </ul>
           <div class="help-card-box">
             <img src="./ar-card-preview.png" alt="AR 追踪卡片预览" />

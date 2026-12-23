@@ -2,6 +2,8 @@ import './styles.css';
 import { LiveArEngine } from './ar/liveArEngine.js';
 import { CardTrackEngine } from './ar/cardTrackEngine.js';
 import { NativeArEngine } from './ar/nativeArEngine.js';
+import { WebXrWorldEngine, checkWebXrArSupport } from './ar/webxrWorldEngine.js';
+import { WorldCameraTracker } from './ar/worldCameraTracker.js';
 import { StageAudio } from './ar/stageAudio.js';
 import { getDanceDisplayName } from './ar/dancerLoader.js';
 
@@ -30,6 +32,24 @@ const els = {
   btnHelp: document.getElementById('btn-help'),
 
   statusToast: document.getElementById('status-toast'),
+  offscreenRadar: document.getElementById('offscreen-radar'),
+  offscreenRadarText: document.getElementById('offscreen-radar-text'),
+  btnSummonHere: document.getElementById('btn-summon-here'),
+
+  arLaunchGate: document.getElementById('ar-launch-gate'),
+  launchBadge: document.getElementById('launch-badge'),
+  launchTitle: document.getElementById('launch-title'),
+  launchDesc: document.getElementById('launch-desc'),
+  btnLaunchPrimary: document.getElementById('btn-launch-primary'),
+  btnLaunchSecondary: document.getElementById('btn-launch-secondary'),
+
+  xrDomOverlay: document.getElementById('xr-dom-overlay'),
+  xrStatusPill: document.getElementById('xr-status-pill'),
+  btnXrExit: document.getElementById('btn-xr-exit'),
+  btnXrScale: document.getElementById('btn-xr-scale'),
+  btnXrRescan: document.getElementById('btn-xr-rescan'),
+  xrDanceChips: Array.from(document.querySelectorAll('.xr-chip[data-xr-dance]')),
+
   planeScanHud: document.getElementById('plane-scan-hud'),
   planeScanTitle: document.getElementById('plane-scan-title'),
   planeScanBar: document.getElementById('plane-scan-bar'),
@@ -72,6 +92,8 @@ const els = {
   btnShutter: document.getElementById('btn-shutter'),
   btnFx: document.getElementById('btn-fx'),
   btnGyro: document.getElementById('btn-gyro'),
+  iconSensor: document.getElementById('icon-sensor'),
+  labelSensor: document.getElementById('label-sensor'),
   btnUpload: document.getElementById('btn-upload'),
   iconUpload: document.getElementById('icon-upload'),
   labelUpload: document.getElementById('label-upload'),
@@ -101,6 +123,8 @@ const state = {
   activeDanceIdx: 0,
   holoStyleOn: false,
   holoSoundOn: false,
+  webXrSupported: false,
+  xrActive: false,
   currentModelUrl: DEFAULT_MODEL_URL,
   isDefaultModel: true,
   customObjectUrl: null,
@@ -130,7 +154,7 @@ const liveEngine = new LiveArEngine({
   audio,
   onModelProgress(pct) {
     els.loadingBar.style.width = `${Math.max(12, pct)}%`;
-    els.loadingText.textContent = `正在加载 3D 真人舞者与舞蹈动画... ${pct}%`;
+    els.loadingText.textContent = `正在加载 3D 真人舞者与空间引擎... ${pct}%`;
   },
   onHoloStatus(msg) {
     showToast(msg, 2600);
@@ -142,39 +166,87 @@ const liveEngine = new LiveArEngine({
       els.cameraCtaWrap.classList.add('hidden');
     } else if (camState === 'requesting') {
       els.cameraCtaWrap.classList.add('hidden');
-      showToast(message || '正在开启实景相机...', 2000);
+      showToast(message || '正在开启实景相机与空间传感器...', 2000);
     } else {
       els.studioBackdrop.classList.remove('camera-on');
       els.planeScanHud.classList.add('hidden');
+      els.offscreenRadar.classList.add('hidden');
       els.cameraCtaWrap.classList.remove('hidden');
       if (message) els.cameraCtaSub.textContent = message;
     }
   },
-  onPlaneScanChange({ state: scanState, progress, featureCount }) {
+  onPlaneScanChange({ state: scanState, progress, featureCount, sensorMode }) {
     if (!isLiveEngineMode(state.mode)) {
       els.planeScanHud.classList.add('hidden');
       return;
     }
     if (scanState === 'scanning') {
+      els.offscreenRadar.classList.add('hidden');
+      els.statusToast.classList.remove('show');
       const pct = Math.min(99, Math.round(progress * 100));
       els.planeScanHud.classList.remove('hidden');
       els.planeScanBar.style.width = `${Math.max(5, pct)}%`;
+      const modeTag = sensorMode === 'imu' ? '9轴空间融合' : '视觉平面特征';
       els.planeScanTitle.textContent =
         featureCount > 0
-          ? `自动扫描平面特征... ${pct}%（${featureCount} 个特征点）`
-          : `自动扫描相机平面特征... ${pct}%`;
+          ? `${modeTag}扫描中... ${pct}%（${featureCount} 个特征点）`
+          : `正在扫描真实地面平面... ${pct}%`;
     } else if (scanState === 'locked') {
       els.planeScanHud.classList.add('hidden');
       const subjectLabel = state.mode === 'holo' ? '全息真人舞者' : '3D 真人舞者';
-      showToast(
-        featureCount > 0
-          ? `✓ 已识别 ${featureCount} 个平面特征点，自动放置${subjectLabel}！`
-          : `✓ 平面锁定完成，已自动放置${subjectLabel}！`,
-        2800
-      );
+      const anchorType = sensorMode === 'imu' ? '9轴空间坐标' : '视觉空间坐标';
+      showToast(`✓ 已在${anchorType}锚定${subjectLabel}！转动手机可查看静止实景效果`, 3200);
     } else {
       els.planeScanHud.classList.add('hidden');
     }
+  },
+  onWorldStateChange({ visible, direction, label, sensorMode }) {
+    if (!isLiveEngineMode(state.mode) || state.xrActive) {
+      els.offscreenRadar.classList.add('hidden');
+      return;
+    }
+
+    // Update sensor badge label in dock
+    if (sensorMode === 'imu') {
+      els.labelSensor.textContent = '9轴锁定';
+      els.btnGyro.classList.add('active');
+    } else if (sensorMode === 'visual') {
+      els.labelSensor.textContent = '视觉锚定';
+      els.btnGyro.classList.add('active');
+    } else {
+      els.labelSensor.textContent = '空间锁定';
+    }
+
+    if (visible) {
+      els.offscreenRadar.classList.add('hidden');
+    } else {
+      els.offscreenRadar.classList.remove('hidden', 'dir-left', 'dir-right', 'dir-up', 'dir-down');
+      els.offscreenRadar.classList.add(`dir-${direction}`);
+      els.offscreenRadarText.textContent = label;
+    }
+  },
+});
+
+const webXrEngine = new WebXrWorldEngine({
+  overlayRoot: els.xrDomOverlay,
+  audio,
+  onSessionStart() {
+    state.xrActive = true;
+    liveEngine.deactivate();
+    els.arLaunchGate.classList.add('hidden');
+    els.xrDomOverlay.classList.remove('hidden');
+  },
+  onSessionEnd() {
+    state.xrActive = false;
+    els.xrDomOverlay.classList.add('hidden');
+    // Seamlessly restore in-browser World-Locked AR when user exits WebXR 6DoF
+    if (isLiveEngineMode(state.mode)) {
+      liveEngine.activate({ autoCamera: true, autoScanPlane: true, fromUserGesture: false });
+    }
+  },
+  onStatus(msg) {
+    els.xrStatusPill.textContent = msg;
+    showToast(msg, 2600);
   },
 });
 
@@ -191,7 +263,7 @@ const cardEngine = new CardTrackEngine({
       els.cardScanText.textContent = message || '请将镜头对准 AR 追踪卡片';
     } else if (cardState === 'tracking') {
       els.cardScanOverlay.classList.add('hidden');
-      showToast(message || '已锁定 AR 追踪卡片！3D 真人舞者已就位', 2200);
+      showToast(message || '已锁定 AR 追踪卡片！3D 真人舞者已 6DoF 静止锚定', 2400);
     } else if (cardState === 'error') {
       els.cardScanOverlay.classList.remove('hidden');
       els.cardScanText.textContent = message || '卡片追踪初始化失败';
@@ -242,10 +314,14 @@ function selectDance(index) {
 
   liveEngine.switchDance(idx);
   cardEngine.switchDance(idx);
+  webXrEngine.switchDance(idx);
   nativeEngine.setAnimationName(clips[idx]?.name || '');
 
   els.danceBar.querySelectorAll('.dance-chip').forEach((btn) => {
     btn.classList.toggle('active', Number(btn.dataset.danceIndex) === idx);
+  });
+  els.xrDanceChips.forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.xrDance) === idx);
   });
 
   showToast(`已切换舞蹈：${getDanceDisplayName(clips[idx]?.name, idx)}`, 1800);
@@ -277,7 +353,6 @@ function updateHudForMode(mode) {
     els.holoTunePanel.classList.add('hidden');
   }
 
-  // Rightmost dock action adapts to mode: Upload Video in Holo mode, Swap GLB in 3D modes
   els.iconUpload.textContent = isHolo ? '🎬' : '📂';
   els.labelUpload.textContent = isHolo ? '传视频' : '换模型';
 
@@ -285,6 +360,7 @@ function updateHudForMode(mode) {
 
   if (!isLiveStack) {
     els.planeScanHud.classList.add('hidden');
+    els.offscreenRadar.classList.add('hidden');
     els.cameraCtaWrap.classList.add('hidden');
     els.studioBackdrop.classList.remove('camera-on');
   }
@@ -294,13 +370,13 @@ function updateHudForMode(mode) {
 
   if (isHolo) {
     els.gestureTip.textContent =
-      '点右下角「传视频」导入任意真人/AI跳舞视频 · 支持绿幕/黑底/透明通道/AI自动抠人像';
+      '舞者已锚定真实空间坐标 · 转动手机查看静止实景效果 · 点地面可移动位置';
   } else if (isLive) {
     els.gestureTip.textContent =
-      '自动识别平面放置 · 单指微调位置 · 双指缩放/旋转 · 点右上角可重扫平面';
+      '舞者已锚定真实空间地面 · 转动手机她将相对实景静止 · 点地面可换位置';
   } else {
     els.gestureTip.textContent =
-      '将镜头对准 AR 追踪卡片，可点击上方切换「桌面平放 / 电脑竖屏」';
+      'MindAR 6DoF 卡片追踪：绕卡片移动手机可 360° 立体查看静止舞者';
   }
 }
 
@@ -316,34 +392,30 @@ async function switchMode(nextMode) {
     const prevIsLiveStack = isLiveEngineMode(prevMode);
     const nextIsLiveStack = isLiveEngineMode(nextMode);
 
-    // Fast zero-flicker subject switch between 3D Dancer and Hologram Video without restarting camera!
     if (prevIsLiveStack && nextIsLiveStack) {
       await liveEngine.setSubjectType(nextMode === 'holo' ? 'holoVideo' : 'mesh3d');
       syncHoloTuneSliders();
       if (nextMode === 'holo') {
-        showToast('已进入全息真人 AR · 可点击「传视频」导入任意真人/AI舞蹈视频', 2800);
+        showToast('已进入全息真人 AR · 同样保持空间静止锚定，可点「传视频」导入任意视频', 2800);
       }
       return;
     }
 
-    // 1. Cleanly tear down previous engine & release camera
     if (prevIsLiveStack) {
       liveEngine.deactivate();
-      els.btnGyro.classList.remove('active');
     } else if (prevMode === 'card') {
       cardEngine.deactivate();
     } else if (prevMode === 'native') {
       nativeEngine.deactivate();
     }
 
-    // 2. Activate new engine
     if (nextIsLiveStack) {
       liveEngine.setPaused(state.paused);
       liveEngine.setSpeed(state.speeds[state.speedIdx]);
       liveEngine.setFxEnabled(state.fxEnabled);
       await liveEngine.setSubjectType(nextMode === 'holo' ? 'holoVideo' : 'mesh3d');
       syncHoloTuneSliders();
-      await liveEngine.activate({ autoCamera: true, autoScanPlane: true });
+      await liveEngine.activate({ autoCamera: true, autoScanPlane: true, fromUserGesture: true });
     } else if (nextMode === 'card') {
       cardEngine.setPaused(state.paused);
       cardEngine.setSpeed(state.speeds[state.speedIdx]);
@@ -372,7 +444,31 @@ function bindEvents() {
     });
   });
 
-  // Hologram keying mode chips (green / blue / black / alphaSplit / ai)
+  // Off-screen radar quick "summon in front of me" button
+  els.btnSummonHere.addEventListener('click', () => {
+    liveEngine.placeInFrontOfCamera();
+    els.offscreenRadar.classList.add('hidden');
+    showToast('已重新锚定到您眼前地面');
+  });
+
+  // WebXR 6DoF DOM overlay buttons
+  els.btnXrExit.addEventListener('click', () => {
+    webXrEngine.stop();
+  });
+  els.btnXrRescan.addEventListener('click', () => {
+    webXrEngine.rescanPlane();
+  });
+  els.btnXrScale.addEventListener('click', () => {
+    const mode = webXrEngine.toggleScaleMode();
+    els.btnXrScale.textContent = mode === 'lifesize' ? '比例：真人等身' : '比例：桌面版';
+  });
+  els.xrDanceChips.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectDance(Number(btn.dataset.xrDance));
+    });
+  });
+
+  // Hologram keying mode chips
   els.holoChips.forEach((chip) => {
     chip.addEventListener('click', async () => {
       const keyMode = chip.dataset.keyMode;
@@ -385,7 +481,6 @@ function bindEvents() {
     });
   });
 
-  // Fine-tune drawer toggle & sliders
   els.btnToggleTune.addEventListener('click', () => {
     syncHoloTuneSliders();
     els.holoTunePanel.classList.toggle('hidden');
@@ -423,25 +518,24 @@ function bindEvents() {
     showToast(state.holoSoundOn ? '已开启上传视频原声 🔊' : '已静音视频原声');
   });
 
-  // Re-scan camera surface plane features & auto-place again
   els.btnRescan.addEventListener('click', () => {
     if (!isLiveEngineMode(state.mode)) return;
     if (!liveEngine.cameraActive) {
-      liveEngine.startCamera({ autoScanPlane: true });
+      liveEngine.startSpatialExperience({ fromUserGesture: true, autoScanPlane: true });
       return;
     }
     liveEngine.startAutoPlaneScan();
-    showToast('已重新启动平面特征扫描，请对准桌面或地面', 2000);
+    showToast('已重新开启真实地面 3D 扫描准星，请对准桌面或地面', 2200);
   });
 
   els.btnStartCamera.addEventListener('click', () => {
-    liveEngine.startCamera({ autoScanPlane: true });
+    liveEngine.startSpatialExperience({ fromUserGesture: true, autoScanPlane: true });
   });
 
   els.btnFlipCam.addEventListener('click', async () => {
     if (!isLiveEngineMode(state.mode)) return;
     const facing = await liveEngine.flipCamera();
-    showToast(facing === 'user' ? '已切换至前置自拍摄像头' : '已切换至后置摄像头并重新扫描平面');
+    showToast(facing === 'user' ? '已切换至前置自拍摄像头' : '已切换至后置摄像头并重新扫描地面');
   });
 
   els.btnPoseFlat.addEventListener('click', () => {
@@ -465,7 +559,7 @@ function bindEvents() {
   els.btnResetPos.addEventListener('click', () => {
     liveEngine.resetTransform();
     els.rotateSlider.value = '0';
-    showToast('已复位舞者位置与大小');
+    showToast('已重新锚定到眼前地面并复位朝向');
   });
 
   els.btnPlay.addEventListener('click', () => {
@@ -501,13 +595,18 @@ function bindEvents() {
     showToast(state.fxEnabled ? '已开启 AR 舞台光效 ✨' : '已关闭舞台光效');
   });
 
+  // Spatial Lock / WebXR 6DoF quick action button
   els.btnGyro.addEventListener('click', async () => {
-    const enabled = await liveEngine.toggleGyro();
-    els.btnGyro.classList.toggle('active', enabled);
+    if (state.webXrSupported && state.mode === 'live') {
+      const ok = await webXrEngine.start();
+      if (ok) return;
+    }
+    const granted = await liveEngine.ensureImuActive();
+    liveEngine.placeInFrontOfCamera();
     showToast(
-      enabled
-        ? '已开启陀螺仪体感视角，轻移手机感受 3D 空间景深'
-        : '已关闭陀螺仪体感（或设备不支持）'
+      granted
+        ? '已校准空间传感器并将舞者静止锚定在您眼前地面'
+        : '已使用视觉光流空间锚定并将舞者放置到眼前'
     );
   });
 
@@ -539,7 +638,6 @@ function bindEvents() {
     if (e.target === els.helpModal) els.helpModal.classList.add('hidden');
   });
 
-  // Upload button adapts to active mode: Video in 'holo', 3D GLB model in 'live'/'card'
   els.btnUpload.addEventListener('click', () => {
     if (state.mode === 'holo') {
       els.videoFileInput.value = '';
@@ -550,7 +648,6 @@ function bindEvents() {
     }
   });
 
-  // Custom local real-person / AI dancing video upload!
   els.videoFileInput.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -565,14 +662,13 @@ function bindEvents() {
     try {
       await liveEngine.loadHoloVideo(videoObjUrl, { isDefaultDemo: false });
       syncHoloTuneSliders();
-      showToast('✓ 已加载您的跳舞视频！若非绿幕请点击「🧠 AI抠任意视频」', 3600);
+      showToast('✓ 已加载您的跳舞视频！若非绿幕请点击「🧠AI抠像」', 3600);
     } catch (err) {
       console.error('Failed to load custom video:', err);
       showToast(err?.message || '视频加载失败，请确认格式为 MP4/MOV/WebM', 3500);
     }
   });
 
-  // Custom .glb / .gltf upload
   els.modelFileInput.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -591,6 +687,7 @@ function bindEvents() {
       await liveEngine.loadModel(objUrl);
       renderDanceButtons();
       cardEngine.setModelUrl(objUrl);
+      webXrEngine.setModelUrl(objUrl);
       nativeEngine.setModel(objUrl, false);
       showToast(`已切换为：${file.name} 💃`);
     } catch (err) {
@@ -600,23 +697,85 @@ function bindEvents() {
   });
 }
 
+function showLaunchGate({ webXrSupported, needsIosImu }) {
+  els.arLaunchGate.classList.remove('hidden');
+
+  if (webXrSupported) {
+    els.launchBadge.textContent = 'ARCORE 6DoF WEBXR';
+    els.launchTitle.textContent = '开启真·6DoF 实景空间 AR';
+    els.launchDesc.textContent =
+      '检测到您的手机支持硬件 ARCore 6DoF 空间定位：可将 3D 真人舞者稳稳锚定在真实地面上，自由走动 360° 环绕观看！';
+    els.btnLaunchPrimary.textContent = '🚀 启动真·6DoF 空间 AR（推荐）';
+    els.btnLaunchSecondary.textContent = '使用通用 9 轴空间传感器 AR';
+    els.btnLaunchSecondary.classList.remove('hidden');
+
+    els.btnLaunchPrimary.onclick = async () => {
+      els.arLaunchGate.classList.add('hidden');
+      const ok = await webXrEngine.start();
+      if (!ok) {
+        await liveEngine.activate({ autoCamera: true, autoScanPlane: true, fromUserGesture: true });
+      }
+    };
+    els.btnLaunchSecondary.onclick = async () => {
+      els.arLaunchGate.classList.add('hidden');
+      await liveEngine.activate({ autoCamera: true, autoScanPlane: true, fromUserGesture: true });
+    };
+  } else if (needsIosImu) {
+    const isIos = /iPad|iPhone|iPod/i.test(navigator.userAgent || '');
+    els.launchBadge.textContent = isIos ? 'IOS 空间传感器定位' : '9 轴空间传感器定位';
+    els.launchTitle.textContent = '开启实景空间 AR 定位';
+    els.launchDesc.textContent =
+      '点击下方按钮同时授权手机相机与 9 轴空间陀螺仪，让 3D 真人舞者与实景坐标系统一、相对真实地面保持静止！';
+    els.btnLaunchPrimary.textContent = '🚀 启动实景空间 AR';
+    if (isIos) {
+      els.btnLaunchSecondary.textContent = '或进入 Apple ARKit 6DoF 绕行模式';
+      els.btnLaunchSecondary.classList.remove('hidden');
+    } else {
+      els.btnLaunchSecondary.classList.add('hidden');
+    }
+
+    els.btnLaunchPrimary.onclick = async () => {
+      els.arLaunchGate.classList.add('hidden');
+      await liveEngine.activate({ autoCamera: true, autoScanPlane: true, fromUserGesture: true });
+    };
+    els.btnLaunchSecondary.onclick = async () => {
+      els.arLaunchGate.classList.add('hidden');
+      await switchMode('native');
+    };
+  }
+}
+
 async function bootstrap() {
   bindEvents();
   updateHudForMode('live');
 
-  try {
-    await liveEngine.loadModel(DEFAULT_MODEL_URL);
-    renderDanceButtons();
-    els.loadingBar.style.width = '100%';
-    els.loadingText.textContent = '3D 真人舞者已就绪，正在自动扫描相机平面...';
-  } catch (err) {
-    console.error('[AR App] Initialization failed:', err);
-    els.loadingText.textContent = '3D 模型加载失败，请刷新页面重试';
-    return;
-  }
+  const [xrSupported] = await Promise.all([
+    checkWebXrArSupport(),
+    liveEngine.loadModel(DEFAULT_MODEL_URL).catch((err) => {
+      console.error('[AR App] Model load failed:', err);
+      els.loadingText.textContent = '3D 模型加载失败，请刷新页面重试';
+      throw err;
+    }),
+  ]);
 
+  state.webXrSupported = xrSupported;
+  renderDanceButtons();
+  els.loadingBar.style.width = '100%';
+  els.loadingText.textContent = '空间定位引擎已就绪！';
   els.loadingSplash.classList.add('hidden');
-  await liveEngine.activate({ autoCamera: true, autoScanPlane: true });
+
+  const needsIosImu = WorldCameraTracker.needsExplicitPermission();
+
+  // On ARCore WebXR Android OR iOS 13+ (which requires user gesture to unlock 9-axis IMU),
+  // present a crisp 1-tap launch gate so hardware spatial positioning activates cleanly!
+  if (xrSupported || needsIosImu) {
+    // Render dancer softly behind glass launch gate while waiting for 1 tap
+    await liveEngine.activate({ autoCamera: false, autoScanPlane: false });
+    showLaunchGate({ webXrSupported: xrSupported, needsIosImu });
+  } else {
+    // Android without WebXR / WeChat / Desktop: start camera + 9-axis IMU + auto floor scan immediately!
+    await liveEngine.activate({ autoCamera: true, autoScanPlane: true, fromUserGesture: false });
+  }
 }
 
-bootstrap();
+bootstrap().catch(() => {});

@@ -248,7 +248,7 @@ export class HoloVideoSubject {
 
   setPaused(paused) {
     this.paused = paused;
-    if (!this.loaded) return;
+    if (!this.loaded || !this.group.visible) return;
     if (paused) {
       this.videoEl.pause();
     } else {

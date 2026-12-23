@@ -1,10 +1,5 @@
-/**
- * Low-Power Visual Plane-Feature Scanner & Optical-Flow Surface Tracker.
- * Inspired by AR Code's Low-Power SLAM philosophy: runs real-time corner feature
- * extraction + rigid-plane optical-flow tracking directly on live mobile camera
- * frames (160x120 grayscale) so automatic plane scanning & placement works
- * everywhere (iOS Safari, Android Chrome, WeChat, and non-ARCore phones).
- */
+import { TextureStability } from './placement.js';
+
 export class VisualPlaneScanner {
   constructor({ overlayCanvas }) {
     this.overlayCanvas = overlayCanvas;
@@ -24,7 +19,7 @@ export class VisualPlaneScanner {
 
     this.state = 'idle'; // 'idle' | 'scanning' | 'locked'
     this.progress = 0; // 0..1
-    this.scanStartTime = 0;
+    this.stability = new TextureStability();
     this.lastProcessTime = 0;
     this.planeCentroid = { x: 0.5, y: 0.68 }; // Normalized screen coords [0..1]
     this.smoothedCentroid = { x: 0.5, y: 0.68 };
@@ -38,7 +33,8 @@ export class VisualPlaneScanner {
   startScan() {
     this.state = 'scanning';
     this.progress = 0;
-    this.scanStartTime = performance.now();
+    this.stability.reset();
+    this.frameTime = null;
     this.lastProcessTime = 0;
     this.prevGray = null;
     this.prevFeatures = [];
@@ -74,7 +70,7 @@ export class VisualPlaneScanner {
    * Processes a live camera video frame.
    * Returns { state, progress, featureCount, planeCentroid, justLocked, flowDelta }
    */
-  update(videoEl, { mirrored = false } = {}) {
+  update(videoEl, { mirrored = false, allowAuto = true } = {}) {
     const now = performance.now();
     const result = {
       state: this.state,
@@ -91,7 +87,7 @@ export class VisualPlaneScanner {
 
     // Run CV analysis at ~18 Hz during scan, ~15 Hz during locked tracking
     const interval = this.state === 'scanning' ? 52 : 66;
-    if (now - this.lastProcessTime < interval) {
+    if (now - this.lastProcessTime < interval || this.frameTime === videoEl.currentTime) {
       if (this.state === 'scanning' || this.lockFlash > 0) {
         this._renderOverlay(now, mirrored);
       }
@@ -99,6 +95,7 @@ export class VisualPlaneScanner {
     }
     const dtSec = this.lastProcessTime ? Math.min(0.2, (now - this.lastProcessTime) / 1000) : 0.055;
     this.lastProcessTime = now;
+    this.frameTime = videoEl.currentTime;
 
     // 1. Sample grayscale camera frame
     const gray = this._captureGrayscale(videoEl);
@@ -126,8 +123,6 @@ export class VisualPlaneScanner {
     this.lastFlowQuality = inlierRatio;
 
     if (this.state === 'scanning') {
-      const elapsed = (now - this.scanStartTime) / 1000;
-
       // Update weighted centroid of lower-plane features (clamped to comfortable lower-center band)
       if (detected.length >= 6) {
         let sumX = 0;
@@ -150,21 +145,9 @@ export class VisualPlaneScanner {
       this.smoothedCentroid.x += (this.planeCentroid.x - this.smoothedCentroid.x) * 0.22;
       this.smoothedCentroid.y += (this.planeCentroid.y - this.smoothedCentroid.y) * 0.22;
 
-      // Plane lock scoring:
-      // Real textured floor/desk -> locks quickly in ~1.5–2.0s!
-      // Low-texture surface -> graceful fallback ensures auto-placement within ~2.8s!
-      const motionMag = Math.hypot(medDx, medDy);
-      const steadyBonus = motionMag < 3.5 ? 1.0 : 0.45;
-      const textureScore = Math.min(1, detected.length / 18);
-      const trackBonus = trackedCount >= 5 && inlierRatio >= 0.4 ? 1.25 : 0.72;
-
-      const rate = (0.34 + 0.36 * textureScore * trackBonus) * steadyBonus;
-      const minElapsedFloor = Math.min(1, elapsed / 2.9);
-      this.progress = Math.min(1, Math.max(this.progress + rate * dtSec, minElapsedFloor * 0.92));
-
-      // Lock once confident & scanned at least 1.25s so user sees the plane feature scan lock cleanly
-      if (this.progress >= 1 || elapsed >= 3.0) {
-        this.progress = 1;
+      this.progress = this.stability.sample(now, detected, this.cw, this.ch,
+        trackedCount, inlierRatio, Math.hypot(medDx, medDy), allowAuto);
+      if (this.progress === 1) {
         this.state = 'locked';
         this.lockFlash = 1.0;
         result.justLocked = true;
@@ -227,6 +210,9 @@ export class VisualPlaneScanner {
     for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
       gray[i] = (rgba[p] * 77 + rgba[p + 1] * 150 + rgba[p + 2] * 29) >> 8;
     }
+    let sum = 0;
+    for (let i = 0; i < gray.length; i += 16) sum += gray[i];
+    this.brightness = sum * 16 / gray.length;
     return gray;
   }
 
@@ -318,7 +304,7 @@ export class VisualPlaneScanner {
               sad += Math.abs(prevGray[pRow + px] - currGray[cRow + px]);
             }
           }
-          if (sad < bestSad) {
+          if (sad < bestSad || (sad === bestSad && dx * dx + dy * dy < bestDx * bestDx + bestDy * bestDy)) {
             bestSad = sad;
             bestDx = dx;
             bestDy = dy;
@@ -397,7 +383,7 @@ export class VisualPlaneScanner {
       }
     }
 
-    // 3. Draw glowing AR SLAM feature markers (+ / dot) on every real visual corner
+    // 3. Draw detected image corners.
     const pulse = 0.5 + 0.5 * Math.sin(now * 0.008);
     for (const p of pts) {
       const r = Math.max(3, W * 0.0065) * (0.85 + 0.25 * pulse);

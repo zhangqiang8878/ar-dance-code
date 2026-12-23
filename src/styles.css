@@ -369,91 +369,7 @@ body {
   cursor: pointer;
 }
 
-/* True World-Space AR Launch Gate (iOS IMU Permission / Android WebXR 6DoF) */
-.ar-launch-gate {
-  position: absolute;
-  inset: 0;
-  z-index: 38;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-  background: rgba(9, 7, 26, 0.72);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-}
-
-.ar-launch-gate.hidden {
-  display: none;
-}
-
-.launch-card {
-  width: min(90vw, 350px);
-  padding: 26px 22px;
-  border-radius: 26px;
-  background: rgba(18, 12, 42, 0.92);
-  border: 1px solid rgba(56, 232, 255, 0.36);
-  text-align: center;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
-}
-
-.launch-badge {
-  display: inline-block;
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: rgba(56, 232, 255, 0.16);
-  border: 1px solid rgba(56, 232, 255, 0.45);
-  color: var(--cyan);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 1px;
-  margin-bottom: 12px;
-}
-
-.launch-card h2 {
-  margin: 0 0 10px;
-  font-size: 21px;
-  color: #ffffff;
-}
-
-.launch-card p {
-  margin: 0 0 20px;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--text-sub);
-}
-
-.launch-primary-btn {
-  width: 100%;
-  padding: 13px 18px;
-  border-radius: 16px;
-  border: none;
-  background: linear-gradient(135deg, var(--pink), var(--purple), var(--cyan));
-  color: #ffffff;
-  font-size: 15px;
-  font-weight: 800;
-  cursor: pointer;
-  box-shadow: 0 10px 28px rgba(255, 79, 216, 0.42);
-}
-
-.launch-secondary-btn {
-  margin-top: 10px;
-  width: 100%;
-  padding: 10px 16px;
-  border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.08);
-  color: #e2e8f0;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.launch-secondary-btn.hidden {
-  display: none;
-}
-
-/* WebXR 6DoF DOM Overlay HUD */
+/* In-session WebXR controls */
 .xr-dom-overlay {
   position: fixed;
   inset: 0;
@@ -1134,44 +1050,25 @@ body {
   pointer-events: none;
 }
 
+.loading-splash {
+  flex-direction: column;
+  gap: 10px;
+  background: #100d20;
+}
+#preview-video {
+  width: min(100vw, 43vh, 420px);
+  max-height: 58dvh;
+  object-fit: contain;
+  aspect-ratio: 3 / 4;
+}
 .loader-card {
-  width: min(82vw, 310px);
-  padding: 28px 24px;
-  border-radius: 26px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  width: min(88vw, 350px);
   text-align: center;
-  backdrop-filter: blur(18px);
 }
-
-.loader-ring {
-  width: 52px;
-  height: 52px;
-  margin: 0 auto 14px;
-  border-radius: 50%;
-  border: 4px solid rgba(255, 255, 255, 0.14);
-  border-top-color: var(--pink);
-  border-right-color: var(--cyan);
-  animation: spin 0.95s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-.loader-card h2 {
-  margin: 0 0 6px;
-  font-size: 20px;
-  background: linear-gradient(90deg, var(--pink), var(--gold), var(--cyan));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-.loader-card p {
-  margin: 0 0 16px;
-  font-size: 13px;
-  color: var(--text-sub);
-}
+.loader-card h2 { margin: 0; font-size: 25px; letter-spacing: .06em; }
+.loader-card p { color: var(--text-sub); font-size: 14px; margin: 10px auto 14px; }
+.loader-card button { margin: 12px 4px 0; font-size: 14px; }
+.loading-splash[data-preview] .progress-track { display: none; }
 
 .progress-track {
   width: 100%;
@@ -1334,3 +1231,89 @@ body {
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.18);
 }
+
+/* Keep capture and playback within thumb reach. Advanced controls are opt-in. */
+.hidden { display: none !important; }
+#tools {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(100%, 430px);
+  padding: 2px;
+  max-height: 42dvh;
+  overflow: auto;
+}
+#tools .slider-row { padding: 10px 14px; }
+#tools .control-dock { border-radius: 18px; }
+.bottom-hud > .control-dock {
+  max-width: 350px;
+  border-radius: 36px;
+  padding: 7px 12px;
+}
+#btn-more { order: 5; }
+#btn-play { order: 0; }
+#btn-record { order: 1; }
+#btn-record .dock-icon { color: #ff738c; }
+#btn-record.recording { background: #a5163a; }
+#record-video { display: block; width: 100%; max-height: 54dvh; }
+#btn-shutter { order: 2; }
+#btn-music { order: 3; }
+#btn-card-retry {
+  position: absolute;
+  z-index: 24;
+  left: 50%;
+  top: 32%;
+  transform: translateX(-50%);
+}
+.camera-cta-btn {
+  min-height: 44px;
+  font-size: 15px;
+  padding-inline: 24px;
+  background: linear-gradient(125deg, #7755da, #ad367e);
+}
+.camera-cta-btn:disabled { opacity: .7; }
+.camera-cta-sub { background: transparent; color: #cec5e4; }
+.status-toast {
+  top: calc(155px + env(safe-area-inset-top));
+  width: max-content;
+  white-space: normal;
+  border-radius: 15px;
+  text-align: center;
+}
+.live-camera-video.visible ~ .status-toast { top: calc(64px + env(safe-area-inset-top)); }
+.dance-chip { padding: 9px 15px; font-size: 13px; }
+.dance-chip.active { background: #fff; color: #211735; box-shadow: none; }
+.mode-tab.active { background: #fbfbff; color: #241831; box-shadow: none; }
+.dock-label { font-size: 12px; }
+.dock-btn { min-height: 44px; justify-content: center; }
+.dock-icon { line-height: 1.2; }
+.holo-tune-panel { max-height: 40dvh; overflow-y: auto; }
+@media (max-width: 410px) {
+  .top-hud { padding-inline: 6px; gap: 3px; }
+  .mode-tab { padding: 8px 6px; font-size: 11px; }
+  .top-actions { gap: 3px; }
+}
+@media (max-width: 355px) {
+  .mode-tab { padding-inline: 4px; font-size: 10px; }
+  .dance-chip { padding-inline: 10px; }
+  .bottom-hud { padding-inline: 6px; }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .bottom-hud { align-items: flex-end; padding: 5px 8px; gap: 4px; background: none; }
+  .bottom-hud > .control-dock, #tools { width: 260px; }
+  .gesture-tip { display: none; }
+  .camera-cta-wrap, .plane-scan-hud { right: auto; max-width: 32vw; }
+  #preview-video { width: 35vw; max-height: 90dvh; }
+  .loading-splash { flex-direction: row; }
+  .loader-card { width: 42vw; }
+}
+
+#btn-occlusion { padding: 10px 18px; background: #241b38; border: 1px solid #ffffff40; }
+#btn-occlusion[aria-pressed="true"] { background: #e4f3ff; color: #17182d; }
+#btn-stop-camera { font-size: 12px; }
+
+#btn-closeup { width: auto; border-radius: 24px; padding: 0 13px; font-size: 12px; font-weight: 600; }
+#btn-closeup[aria-pressed="true"] { color: #241831; background: #fff; }
+@media(max-width: 355px) { #btn-closeup { padding-inline: 8px; } }

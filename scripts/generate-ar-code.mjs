@@ -300,7 +300,7 @@ async function generate() {
 
       <!-- Bottom guide box -->
       <rect x="190" y="1205" width="820" height="225" rx="28" fill="#0d0821" fill-opacity="0.86" stroke="#38e8ff" stroke-opacity="0.55" stroke-width="3"/>
-      <text x="600" y="1264" text-anchor="middle" fill="#ffd166" font-family="Microsoft YaHei, PingFang SC, sans-serif" font-size="34" font-weight="700">手机扫描二维码 · 开启相机即见 3D 美女实景跳舞</text>
+      <text x="600" y="1264" text-anchor="middle" fill="#ffd166" font-family="Microsoft YaHei, PingFang SC, sans-serif" font-size="34" font-weight="700">手机扫描二维码 · 选择舞蹈并开启相机体验</text>
       <text x="600" y="1322" text-anchor="middle" fill="#e2e8f0" font-family="Microsoft YaHei, PingFang SC, sans-serif" font-size="25">模式 1：实景相机自由摆放（支持缩放 / 旋转 / 拍照）</text>
       <text x="600" y="1364" text-anchor="middle" fill="#e2e8f0" font-family="Microsoft YaHei, PingFang SC, sans-serif" font-size="25">模式 2：切换「卡片追踪」并将镜头对准本卡片立起 3D 舞台</text>
       <text x="600" y="1406" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="20">${escapeXml(url)}</text>
@@ -376,7 +376,7 @@ async function generate() {
     <div class="grid">
       <div class="card">
         <h2>纯 AR 二维码（快速扫码）</h2>
-        <p>使用手机自带相机或微信扫一扫，直接打开实景相机看到 3D 美女跳舞动画。</p>
+        <p>使用手机扫码，先预览舞蹈，再点击开启相机或空间 AR。</p>
         <img src="./ar-code-qr.png" alt="AR 二维码" />
         <div class="actions hide-print">
           <a class="btn" href="./ar-code-qr.png" download="ar-code-qr.png">下载 PNG</a>

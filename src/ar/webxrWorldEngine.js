@@ -1,6 +1,7 @@
+import { HorizontalHitWindow } from './placement.js';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { loadDancerModel, createStageFX } from './dancerLoader.js';
+import { MOBILE_MODEL, loadDancerModel, createStageFX } from './dancerLoader.js';
 
 /**
  * Checks whether the current mobile browser supports true 6DoF hardware WebXR AR
@@ -32,23 +33,21 @@ export class WebXrWorldEngine {
 
     this.session = null;
     this.hitTestSource = null;
-    this.hitTestSourceRequested = false;
     this.referenceSpace = null;
 
     this.placed = false;
-    this.stableHitFrames = 0;
-    this.lastHitPos = new THREE.Vector3();
-    this.autoPlaceEnabled = true;
+    this.hits = new HorizontalHitWindow();
     this.scaleMode = 'tabletop'; // 'tabletop' (0.65m) | 'lifesize' (1.65m)
     this.paused = false;
     this.speed = 1.0;
 
     this.dancer = null;
-    this.currentModelUrl = './models/dancer.glb';
+    this.currentModelUrl = MOBILE_MODEL;
     this.activeDanceIdx = 0;
     this.clock = new THREE.Clock();
 
-    this._initScene();
+    this.placementId = 0;
+    this.starting = false;
   }
 
   _initScene() {
@@ -76,6 +75,7 @@ export class WebXrWorldEngine {
     this.scene.add(new THREE.HemisphereLight(0xfff6fa, 0x2e254c, 1.2));
     const key = new THREE.DirectionalLight(0xfff6ec, 1.9);
     key.position.set(1.8, 3.8, 2.2);
+    this.key = key;
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
     this.scene.add(key);
@@ -114,6 +114,7 @@ export class WebXrWorldEngine {
     this.worldAnchor.add(shadowPlane);
 
     this.stageFX = createStageFX({ radius: 0.56 });
+    this.stageFX.group.visible = false;
     this.worldAnchor.add(this.stageFX.group);
   }
 
@@ -156,74 +157,65 @@ export class WebXrWorldEngine {
 
   rescanPlane() {
     this.placed = false;
-    this.stableHitFrames = 0;
-    this.autoPlaceEnabled = true;
+    this.hits.reset();
+    this.reticle.visible = false;
+    this.anchor?.delete();
+    this.anchor = null;
+    this.placementId++;
     this.worldAnchor.visible = false;
-    this.onStatus('正在使用 ARCore 6DoF 扫描真实平面，请缓慢移动手机对准桌面或地面...');
+    this.scanStart = performance.now();
+    this.onStatus('对准水平桌面或地面，保持平稳后自动放置');
   }
 
   async start() {
-    if (this.session) return true;
-    const supported = await checkWebXrArSupport();
-    if (!supported) {
-      this.onStatus('当前浏览器不支持原生 WebXR 6DoF，已使用通用空间传感器 AR');
-      return false;
-    }
-
-    this.onStatus('正在准备 6DoF 空间定位模型...');
-    await this._ensureDancerLoaded();
-
-    const sessionInit = {
-      requiredFeatures: ['hit-test'],
-      optionalFeatures: ['dom-overlay'],
-    };
-    if (this.overlayRoot) {
-      sessionInit.domOverlay = { root: this.overlayRoot };
-    }
-
+    if (this.session || this.starting) return true;
+    this.starting = true;
+    let session;
     try {
-      const session = await navigator.xr.requestSession('immersive-ar', sessionInit);
+      // Request synchronously in the click handler, before model loading consumes user activation.
+      session = await navigator.xr.requestSession('immersive-ar', {
+        requiredFeatures: ['hit-test'],
+        optionalFeatures: ['dom-overlay', 'anchors'],
+        domOverlay: { root: this.overlayRoot },
+      });
       this.session = session;
-      this.placed = false;
-      this.stableHitFrames = 0;
-      this.autoPlaceEnabled = true;
-      this.hitTestSource = null;
-      this.hitTestSourceRequested = false;
-      this.worldAnchor.visible = false;
-      this.reticle.visible = false;
-
-      // Tap screen in WebXR relocates the stationary dancer to the current ARCore hit surface
-      session.addEventListener('select', () => {
-        if (this.reticle.visible) {
-          this._placeAtReticle();
-        }
-      });
-
       session.addEventListener('end', () => {
+        if (this.session !== session) return;
+        this.anchor?.delete();
+        this.anchor = null;
+        this.placementId++;
+        this.hitTestSource?.cancel();
         this.hitTestSource = null;
-        this.hitTestSourceRequested = false;
         this.session = null;
-        this.renderer.setAnimationLoop(null);
-        this.onSessionEnd();
-      });
-
+        this.renderer?.setAnimationLoop(null);
+        if (this.running) this.onSessionEnd();
+        this.running = false;
+      }, { once: true });
+      if (!this.renderer) this._initScene();
       this.renderer.xr.setReferenceSpaceType('local');
       await this.renderer.xr.setSession(session);
       this.referenceSpace = this.renderer.xr.getReferenceSpace();
-
-      this.clock.getDelta();
-      this.onSessionStart();
-      this.onStatus('ARCore 6DoF 已开启！请缓慢移动手机扫描桌面或地面...');
-
-      this.renderer.setAnimationLoop((timestamp, frame) => {
-        this._renderFrame(frame);
+      const viewer = await session.requestReferenceSpace('viewer');
+      this.hitTestSource = await session.requestHitTestSource({ space: viewer });
+      if (!this.hitTestSource) throw new Error('Missing XR hit-test source');
+      await this._ensureDancerLoaded();
+      if (this.session !== session) return false;
+      this.referenceSpace.addEventListener('reset', () => {
+        if (this.session === session && !this.anchor) this.rescanPlane();
       });
-
+      this.running = true;
+      this.onSessionStart();
+      this.rescanPlane();
+      this.clock.getDelta();
+      this.renderer.setAnimationLoop((timestamp, frame) => this._renderFrame(frame, timestamp));
       return true;
     } catch (err) {
-      console.error('[WebXrWorldEngine] Failed to start immersive-ar:', err);
-      this.onStatus('WebXR 6DoF 启动取消或受限，已自动回退到通用空间 AR');
+      console.warn('WebXR session unavailable', err);
+      if (session && this.session === session) await session.end().catch(() => {});
+      this.onStatus('空间 AR 未启动，可改用相机模拟或卡片追踪');
       return false;
+    } finally {
+      this.starting = false;
     }
   }
 
@@ -235,13 +227,19 @@ export class WebXrWorldEngine {
     }
   }
 
-  _placeAtReticle() {
-    const pos = new THREE.Vector3();
-    const quat = new THREE.Quaternion();
-    const scl = new THREE.Vector3();
-    this.reticle.matrix.decompose(pos, quat, scl);
+  _placeAtReticle(hit) {
+    if (hit.createAnchor && this.session.enabledFeatures?.includes('anchors')) {
+      const id = this.placementId;
+      hit.createAnchor().then(anchor => {
+        if (id !== this.placementId || !this.session) anchor.delete();
+        else this.anchor = anchor;
+      }).catch(() => { /* Local pose remains usable without optional anchors. */ });
+    }
+    const pos = new THREE.Vector3().setFromMatrixPosition(this.reticle.matrix);
 
     this.worldAnchor.position.copy(pos);
+    this.key.target = this.worldAnchor;
+    this.key.position.copy(pos).add(new THREE.Vector3(1.8, 3.8, 2.2));
 
     // Orient dancer upright on world Y, facing the physical user's current position!
     const xrCam = this.renderer.xr.getCamera();
@@ -252,68 +250,49 @@ export class WebXrWorldEngine {
     this._applyScaleMode();
     this.worldAnchor.visible = true;
     this.placed = true;
-    this.autoPlaceEnabled = false;
     this.reticle.visible = false;
 
     try {
       navigator.vibrate?.(40);
     } catch {}
-    this.onStatus('✓ 已在真实 6DoF 空间锚定！现在可以自由走动 360° 环绕观看');
+    this.onStatus('舞者已放置，可移动手机查看');
   }
 
-  _renderFrame(frame) {
+  _renderFrame(frame, now = performance.now()) {
     const dt = Math.min(this.clock.getDelta(), 0.05);
-
     if (frame && this.session) {
-      if (!this.hitTestSourceRequested) {
-        this.hitTestSourceRequested = true;
-        this.session
-          .requestReferenceSpace('viewer')
-          .then((viewerSpace) => this.session.requestHitTestSource({ space: viewerSpace }))
-          .then((source) => {
-            this.hitTestSource = source;
-          })
-          .catch(() => {});
-      }
-
-      if (this.hitTestSource && !this.placed) {
-        const refSpace = this.renderer.xr.getReferenceSpace();
-        const hits = frame.getHitTestResults(this.hitTestSource);
-        if (hits.length > 0 && refSpace) {
-          const pose = hits[0].getPose(refSpace);
-          if (pose) {
-            this.reticle.visible = true;
-            this.reticle.matrix.fromArray(pose.transform.matrix);
-
-            // Auto-place once ARCore detects a steady physical horizontal surface (~24 frames)
-            if (this.autoPlaceEnabled) {
-              const p = pose.transform.position;
-              const distDelta = Math.hypot(
-                p.x - this.lastHitPos.x,
-                p.y - this.lastHitPos.y,
-                p.z - this.lastHitPos.z
-              );
-              this.lastHitPos.set(p.x, p.y, p.z);
-              if (distDelta < 0.08) {
-                this.stableHitFrames++;
-              } else {
-                this.stableHitFrames = Math.max(0, this.stableHitFrames - 2);
-              }
-              if (this.stableHitFrames >= 22) {
-                this._placeAtReticle();
-              }
-            }
-          }
-        } else {
-          this.reticle.visible = false;
+      const ref = this.referenceSpace;
+      const viewer = frame.getViewerPose(ref);
+      const tracked = viewer && !viewer.emulatedPosition;
+      if (this.placed) {
+        const pose = tracked && this.anchor ? frame.getPose(this.anchor.anchorSpace, ref) : null;
+        const visible = !!tracked && (!this.anchor || !!pose);
+        if (visible !== this.worldAnchor.visible) {
+          this.onStatus(visible ? '追踪已恢复' : '追踪中断，请返回原位置或重扫');
+        }
+        this.worldAnchor.visible = visible;
+        if (pose) this.worldAnchor.position.setFromMatrixPosition(
+          this.reticle.matrix.fromArray(pose.transform.matrix));
+      } else {
+        const hit = tracked && this.hitTestSource && frame.getHitTestResults(this.hitTestSource)[0];
+        const matrix = hit ? hit.getPose(ref)?.transform.matrix : null;
+        this.reticle.visible = this.hits.sample(matrix, now);
+        if (this.reticle.visible) {
+          this.reticle.matrix.fromArray(matrix);
+          this.reticle.matrixWorldNeedsUpdate = true;
+          if (this.hits.ready) this._placeAtReticle(hit);
+        }
+        if (!this.placed && performance.now() - this.scanStart > 6000) {
+          this.onStatus('尚未找到稳定的水平面，请换到明亮、有纹理的区域');
+          this.scanStart = performance.now();
         }
       }
     }
 
     if (this.dancer?.mixer && !this.paused && this.worldAnchor.visible) {
-      this.dancer.mixer.update(dt * this.speed);
+      this.dancer.update(dt * this.speed);
     }
-    if (this.stageFX && this.worldAnchor.visible) {
+    if (this.stageFX?.group.visible && this.worldAnchor.visible) {
       const pulse = this.audio ? this.audio.getBeatPulse() : 0;
       this.stageFX.update(dt, pulse);
     }

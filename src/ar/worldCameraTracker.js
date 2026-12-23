@@ -6,10 +6,7 @@ const Q0_TMP = new THREE.Quaternion();
 const Q1_BACK_CAM = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // -90 deg around X
 const FORWARD_LOCAL = new THREE.Vector3(0, 0, -1);
 
-/**
- * Computes the real-world smartphone vertical FOV so virtual 3D camera rotation
- * matches physical lens pixel motion 1:1 (prevents world-anchored AR from sliding).
- */
+// Approximate projection for the camera overlay. Device intrinsics can vary.
 export function computeRealCameraFov(width, height) {
   // Standard smartphone rear main wide lens (~24-26mm eq.): ~63 deg long-edge FOV
   const longEdgeFovDeg = 63;
@@ -23,14 +20,7 @@ export function computeRealCameraFov(width, height) {
   return THREE.MathUtils.radToDeg(2 * Math.atan(halfH / aspect));
 }
 
-/**
- * Unified 3D World-Space Camera Pose Tracker.
- *
- * Drives Three.js `camera.quaternion` 1:1 with the physical phone's real-world orientation:
- *   1) Hardware 9-axis IMU (`DeviceOrientationEvent`) when available -> rock-solid 360 deg world lock
- *   2) Unbounded visual optical-flow angular integration fallback -> still keeps 3D objects stationary
- *      relative to the real background even on devices without a gyroscope!
- */
+// Orientation-only fallback. This cannot measure translation or real floor height.
 export class WorldCameraTracker {
   constructor() {
     this.active = false;
@@ -86,6 +76,9 @@ export class WorldCameraTracker {
   start() {
     if (this.active) return;
     this.active = true;
+    this.sensorMode = 'none';
+    this.resetVisualOrientation();
+    this.cameraQuat.setFromEuler(this.visualEuler.set(this.visualPitch, this.visualYaw, 0, 'YXZ'));
     this.imuReceived = false;
     this.imuInitialized = false;
     this._updateScreenOrientation();
@@ -98,6 +91,8 @@ export class WorldCameraTracker {
   stop() {
     if (!this.active) return;
     this.active = false;
+    this.sensorMode = 'none';
+    this.imuReceived = false;
     window.removeEventListener('deviceorientation', this._onOrientation, true);
     window.removeEventListener('orientationchange', this._onScreenChange, false);
     screen.orientation?.removeEventListener?.('change', this._onScreenChange);
@@ -114,7 +109,7 @@ export class WorldCameraTracker {
   }
 
   _handleOrientation(e) {
-    if (e.alpha == null || e.beta == null || e.gamma == null) return;
+    if (![e.alpha, e.beta, e.gamma].every(Number.isFinite)) return;
 
     // Exact W3C DeviceOrientation -> Three.js Y-up Back-Camera World Quaternion
     const alpha = THREE.MathUtils.degToRad(e.alpha); // Z yaw
@@ -131,12 +126,13 @@ export class WorldCameraTracker {
       this.imuInitialized = true;
     }
     this.imuReceived = true;
+    this.lastOrientation = performance.now();
     this.sensorMode = 'imu';
   }
 
   /**
    * Feeds sparse optical-flow frame deltas (normalized screen coords) when hardware IMU
-   * is unavailable, converting real background pixel motion into 1:1 camera rotation.
+   * is unavailable, approximating angular movement from image displacement.
    */
   feedVisualFlow(dxNorm, dyNorm, fovDeg, aspect) {
     if (this.imuReceived) return;
@@ -168,6 +164,13 @@ export class WorldCameraTracker {
    * Updates `camera.quaternion` in unified 3D world space.
    */
   applyToCamera(camera, dt) {
+    if (this.imuReceived && performance.now() - this.lastOrientation > 1500) {
+      this.visualEuler.setFromQuaternion(this.cameraQuat, 'YXZ');
+      this.visualPitch = this.visualEuler.x;
+      this.visualYaw = this.visualEuler.y;
+      this.imuReceived = this.imuInitialized = false;
+      this.sensorMode = 'none';
+    }
     if (this.imuReceived && this.imuInitialized) {
       // Crisp SLERP removes micro hand tremor without introducing noticeable lag
       const alpha = 1 - Math.exp(-dt * 28);
@@ -256,17 +259,17 @@ export class WorldCameraTracker {
     if (Math.abs(local.x) >= Math.abs(local.y) * 0.85 || !inFront) {
       if (local.x < 0) {
         direction = 'left';
-        label = `◀ 舞者在左侧 (${distance.toFixed(1)}m)`;
+        label = `◀ 舞者在左侧`;
       } else {
         direction = 'right';
-        label = `舞者在右侧 (${distance.toFixed(1)}m) ▶`;
+        label = `舞者在右侧 ▶`;
       }
     } else if (local.y > 0) {
       direction = 'up';
-      label = `▲ 舞者在上方 (${distance.toFixed(1)}m)`;
+      label = `▲ 舞者在上方`;
     } else {
       direction = 'down';
-      label = `▼ 舞者在下方 (${distance.toFixed(1)}m)`;
+      label = `▼ 舞者在下方`;
     }
 
     return { visible: false, direction, label, distance };

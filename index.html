@@ -7,7 +7,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#09071a" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <title>AR 实景三维真人热舞 · 扫码自动扫描平面即看</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+  <link rel="preload" href="./videos/preview.jpg" as="image" />
+  <title>数字人舞台 · 实景舞蹈</title>
 </head>
 <body>
   <div id="app" class="app-root">
@@ -32,13 +34,14 @@
     <!-- Top Glass Navigation Bar -->
     <header class="top-hud">
       <div class="mode-switcher" role="tablist" aria-label="AR 模式切换">
-        <button class="mode-tab active" data-mode="live" role="tab" aria-selected="true">3D热舞</button>
-        <button class="mode-tab" data-mode="holo" role="tab" aria-selected="false">全息真人</button>
+        <button class="mode-tab active" data-mode="live" role="tab" aria-selected="true">3D 舞者</button>
+        <button class="mode-tab" data-mode="holo" role="tab" aria-selected="false">真人视频</button>
         <button class="mode-tab" data-mode="card" role="tab" aria-selected="false">卡片追踪</button>
-        <button class="mode-tab" data-mode="native" role="tab" aria-selected="false">空间AR</button>
+        <button class="mode-tab" data-mode="native" role="tab" aria-selected="false">系统 AR</button>
       </div>
 
       <div class="top-actions">
+        <button id="btn-closeup" class="icon-pill" aria-pressed="false" title="切换全身与面部特写">特写</button>
         <button id="btn-rescan" class="icon-pill" title="重新扫描相机平面特征" aria-label="重新扫描平面">
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M3 7V5a2 2 0 0 1 2-2h2"/>
@@ -76,21 +79,10 @@
       <button id="btn-summon-here" class="radar-summon-btn">放到眼前</button>
     </div>
 
-    <!-- True Spatial AR Sensor / WebXR Launch Gate (shown on iOS 13+ IMU permission or Android WebXR ARCore) -->
-    <div id="ar-launch-gate" class="ar-launch-gate hidden">
-      <div class="launch-card">
-        <div class="launch-badge" id="launch-badge">TRUE WORLD-SPACE AR</div>
-        <h2 id="launch-title">开启真实空间 AR 定位</h2>
-        <p id="launch-desc">将虚拟 3D 真人舞者与您的手机物理空间坐标系统一：转动或移动手机查看时，舞者将相对现实环境保持静止！</p>
-        <button id="btn-launch-primary" class="launch-primary-btn">🚀 启动实景空间 AR</button>
-        <button id="btn-launch-secondary" class="launch-secondary-btn hidden">改用通用空间传感器模式</button>
-      </div>
-    </div>
-
     <!-- WebXR 6DoF DOM Overlay HUD (visible inside hardware ARCore WebXR immersive-ar session) -->
     <div id="xr-dom-overlay" class="xr-dom-overlay hidden">
       <div class="xr-top-bar">
-        <span class="xr-badge">ARCore 6DoF 真实空间锚定</span>
+        <span class="xr-badge">空间 AR</span>
         <button id="btn-xr-exit" class="xr-exit-btn">退出 AR</button>
       </div>
       <div id="xr-status-pill" class="xr-status-pill">请缓慢移动手机扫描桌面或地面...</div>
@@ -111,21 +103,21 @@
     <div id="plane-scan-hud" class="plane-scan-hud hidden">
       <div class="plane-scan-pill">
         <span class="radar-dot"></span>
-        <span id="plane-scan-title">正在自动扫描平面特征点... 0%</span>
+        <span id="plane-scan-title">正在观察画面</span>
       </div>
       <div class="plane-scan-bar-wrap">
         <div id="plane-scan-bar" class="plane-scan-bar" style="width: 4%"></div>
       </div>
-      <div id="plane-scan-sub" class="plane-scan-sub">请将手机轻缓对准桌面或地面 · 识别后自动放置真人 3D 舞者（也可轻点画面立即放置）</div>
+      <div id="plane-scan-sub" class="plane-scan-sub">对准有纹理的地面并保持平稳，或轻点画面手动放置</div>
     </div>
 
-    <!-- Camera Start CTA (shown only if camera failed / denied in Live AR mode) -->
+    <!-- Preview is usable without camera permission. -->
     <div id="camera-cta-wrap" class="camera-cta-wrap hidden">
       <button id="btn-start-camera" class="camera-cta-btn">
         <span class="cam-dot"></span>
-        <span>开启相机自动扫描平面</span>
+        <span id="camera-action">开启相机体验</span>
       </button>
-      <p id="camera-cta-sub" class="camera-cta-sub">允许摄像头权限后，将自动扫描桌面/地面特征并放置 3D 真人舞者</p>
+      <p id="camera-cta-sub" class="camera-cta-sub">当前为 3D 预览</p>
     </div>
 
     <!-- Card Tracking Scanning Reticle (shown in Mode 2 while scanning) -->
@@ -146,8 +138,12 @@
       <button id="btn-pose-vertical" class="pose-chip">电脑竖屏</button>
     </div>
 
+    <button id="btn-card-retry" class="camera-cta-btn hidden">重试卡片追踪</button>
     <!-- Bottom AR Controls HUD -->
     <footer id="bottom-hud" class="bottom-hud">
+      <section id="tools" class="hidden" aria-label="更多控制">
+        <button id="btn-occlusion" aria-pressed="false" class="pose-chip hidden">人物前景遮挡</button>
+      </section>
       <!-- Fine-tune Popover Drawer for Hologram Real-Person Video Mode -->
       <div id="holo-tune-panel" class="holo-tune-panel hidden">
         <div class="tune-head">
@@ -203,6 +199,9 @@
       </div>
 
       <div class="control-dock">
+        <button id="btn-more" class="dock-btn" aria-expanded="false" aria-controls="tools">
+          <span class="dock-icon">•••</span><span class="dock-label">更多</span>
+        </button>
         <button id="btn-play" class="dock-btn" title="暂停/播放舞蹈">
           <span class="dock-icon" id="icon-play">⏸</span>
           <span class="dock-label" id="label-play">暂停</span>
@@ -211,6 +210,10 @@
         <button id="btn-speed" class="dock-btn" title="切换舞蹈速度">
           <span class="dock-icon" id="icon-speed">1.0x</span>
           <span class="dock-label">舞速</span>
+        </button>
+
+        <button id="btn-record" class="dock-btn" title="录制最多 15 秒无声视频">
+          <span class="dock-icon" aria-hidden="true">●</span><span class="dock-label">录像</span>
         </button>
 
         <button id="btn-music" class="dock-btn" title="开启/关闭节拍音乐">
@@ -222,14 +225,14 @@
           <span class="shutter-inner"></span>
         </button>
 
-        <button id="btn-fx" class="dock-btn active" title="切换 AR 舞台光效">
+        <button id="btn-fx" class="dock-btn" title="切换 AR 舞台光效">
           <span class="dock-icon">✨</span>
           <span class="dock-label">光效</span>
         </button>
 
-        <button id="btn-gyro" class="dock-btn active" title="空间定位传感器 / 一键放到眼前">
+        <button id="btn-gyro" class="dock-btn" title="空间定位传感器 / 一键放到眼前">
           <span class="dock-icon" id="icon-sensor">🧭</span>
-          <span class="dock-label" id="label-sensor">空间锁定</span>
+          <span class="dock-label" id="label-sensor">重新居中</span>
         </button>
 
         <button id="btn-upload" class="dock-btn" title="替换自定义 3D 模型 (.glb) 或全息真人视频 (.mp4)">
@@ -239,7 +242,7 @@
       </div>
 
       <div id="gesture-tip" class="gesture-tip">
-        自动识别平面放置 · 单指微调位置 · 双指缩放/旋转 · 点右上角可重扫平面
+        3D 预览 · 单指旋转，双指缩放
       </div>
     </footer>
 
@@ -249,13 +252,26 @@
 
     <!-- Initial Model Loading Splash -->
     <div id="loading-splash" class="loading-splash">
+      <video id="preview-video" poster="./videos/preview.jpg" src="./videos/preview.mp4" muted playsinline autoplay loop></video>
       <div class="loader-card">
-        <div class="loader-ring"></div>
-        <h2>AR 实景三维真人热舞</h2>
-        <p id="loading-text">正在加载 3D 真人舞者与 3 套全身舞蹈...</p>
+        <h2>数字人舞台</h2>
+        <p id="loading-text" role="status">正在准备 3D 舞者…</p>
         <div class="progress-track">
-          <div id="loading-bar" class="progress-fill" style="width: 12%"></div>
+          <div id="loading-bar" class="progress-fill" style="width: 4%"></div>
         </div>
+        <button id="btn-retry" class="camera-cta-btn hidden" onclick="location.reload()">重新加载</button>
+        <button id="btn-preview" class="secondary-btn">只看视频</button>
+      </div>
+    </div>
+
+    <div id="record-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="录像预览">
+      <div class="modal-sheet">
+        <div class="modal-head"><h3>录像预览</h3>
+          <button id="btn-close-record" class="modal-close" aria-label="关闭录像">✕</button>
+        </div>
+        <video id="record-video" controls playsinline></video>
+        <p class="photo-tip">录像仅保存在本机，不含声音</p>
+        <div class="modal-actions"><a id="save-record" class="primary-btn">保存视频</a></div>
       </div>
     </div>
 
@@ -286,13 +302,14 @@
         </div>
         <div class="help-body">
           <ul class="help-list">
-            <li><strong>真正统一空间坐标系 AR</strong>：支持 <strong>Android ARCore 硬件 6DoF WebXR</strong>（可真正 360° 走动环绕观看），以及全平台 <strong>9 轴硬件陀螺仪 + 视觉光流空间相机融合</strong>（手机转动/俯仰时虚拟相机与实景 1:1 同步旋转，3D 舞者相对实景地面保持静止，移开镜头舞者会离开画面并显示方位提示！）。</li>
-            <li><strong>3D 热舞 &amp; 全息真人</strong>：默认内置写实全身 3D 女舞者（3 套全身舞蹈平滑切换）；切换到「全息真人」可支持绿幕/蓝幕/黑底/透明通道/端侧 AI 抠任意视频。</li>
-            <li><strong>卡片追踪（MindAR 6DoF）</strong>：对准下方 AR 追踪卡片，真人舞者将实时锁定站在卡片上跳舞（支持任意方向 6DoF 移动观看）。</li>
-            <li><strong>空间 AR（iOS ARKit Quick Look / Android Scene Viewer）</strong>：iPhone 用户点击「空间AR」可一键进入 Apple 原生 ARKit 6DoF 地面锚定绕行模式！</li>
+            <li><strong>3D 舞者</strong> 可直接旋转和缩放。支持 WebXR 的设备可开启空间 AR，对准水平面，稳定后自动放置。</li>
+            <li><strong>相机模拟</strong> 根据方向或画面纹理估计位置，无法测量距离或跟踪绕行。点画面可手动摆放。</li>
+            <li><strong>真人视频</strong> 为正面抠像视频，可在更多中导入自己的视频。</li>
+            <li><strong>卡片追踪</strong> 请将下方卡片打印或显示在另一台设备上，保持卡片可见。</li>
+            <li><strong>系统 AR</strong> 请先选好舞蹈。在支持的设备上使用 Safari 或 Chrome 打开。</li>
           </ul>
           <div class="help-card-box">
-            <img src="./ar-card-preview.png" alt="AR 追踪卡片预览" />
+            <img loading="lazy" src="./ar-card-preview.png" alt="AR 追踪卡片预览" />
             <a class="secondary-btn small-btn" href="./ar-card-preview.png" download="ar-tracking-card.png">保存 AR 追踪卡片</a>
           </div>
         </div>
@@ -300,6 +317,29 @@
     </div>
   </div>
 
+  <script>
+    // Keep the preview and recovery controls working even if the JS bundle fails.
+    const preview = document.getElementById('preview-video');
+    const splash = document.getElementById('loading-splash');
+    const retry = document.getElementById('btn-retry');
+    const label = document.getElementById('loading-text');
+    const videoButton = document.getElementById('btn-preview');
+    videoButton.onclick = () => {
+      splash.dataset.preview = 'true';
+      preview.controls = true;
+      preview.play().catch(() => {});
+      label.textContent = '视频预览';
+      videoButton.classList.add('hidden');
+      retry.classList.remove('hidden');
+      retry.textContent = '返回 3D 舞台';
+    };
+    setTimeout(() => {
+      if (!splash.classList.contains('hidden') && retry.classList.contains('hidden')) {
+        label.textContent = '加载较慢，可以先看视频或重新加载';
+        retry.classList.remove('hidden');
+      }
+    }, 10000);
+  </script>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

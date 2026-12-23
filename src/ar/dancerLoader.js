@@ -2,6 +2,53 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 const loader = new GLTFLoader();
+export const MOBILE_MODEL = './models/dancer-mobile.glb';
+let modelBytes;
+
+// Reuse the downloaded bytes across independent renderers, without sharing
+// mutable animation/skeleton state or textures whose owner can be disposed.
+async function fetchMobileModel(onProgress) {
+  const controller = new AbortController();
+  let timer;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), 18000);
+  };
+  arm();
+  try {
+    const response = await fetch(MOBILE_MODEL, { signal: controller.signal });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    if (!response.body?.getReader) return await response.arrayBuffer();
+    const size = Number(response.headers.get('content-length'));
+    const reader = response.body.getReader();
+    const chunks = [];
+    let bytes = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      arm();
+      chunks.push(value);
+      bytes += value.byteLength;
+      if (size) onProgress?.(Math.min(95, Math.round(95 * bytes / size)));
+    }
+    return new Blob(chunks).arrayBuffer();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function loadAsset(url, onProgress) {
+  if (url !== MOBILE_MODEL) return loader.loadAsync(url);
+  try {
+    modelBytes ??= fetchMobileModel(onProgress);
+    const data = await modelBytes;
+    onProgress?.(98);
+    return await loader.parseAsync(data, './models/');
+  } catch (error) {
+    modelBytes = undefined;
+    throw error;
+  }
+}
 
 const DANCE_LABELS = {
   SambaDance: '桑巴热舞',
@@ -29,18 +76,7 @@ export function getPlayableDanceClips(animations = []) {
  * tunes natural skin/hair/fabric PBR response, and provides smooth crossfade switching across dance clips.
  */
 export async function loadDancerModel(url, { targetHeight = 1.68, onProgress } = {}) {
-  const gltf = await new Promise((resolve, reject) => {
-    loader.load(
-      url,
-      resolve,
-      (xhr) => {
-        if (onProgress && xhr.lengthComputable) {
-          onProgress(Math.min(100, Math.round((xhr.loaded / xhr.total) * 100)));
-        }
-      },
-      reject
-    );
-  });
+  const gltf = await loadAsset(url, onProgress);
 
   const model = gltf.scene;
   const danceClips = getPlayableDanceClips(gltf.animations || []);
@@ -115,12 +151,18 @@ export async function loadDancerModel(url, { targetHeight = 1.68, onProgress } =
   model.position.y -= scaledBox.min.y;
 
   root.add(model);
+  const contacts = createFootShadows(root, model, targetHeight);
+  contacts.update();
 
   return {
     root,
     model,
     mixer,
     clips: danceClips,
+    update(dt) {
+      mixer.update(dt);
+      contacts.update();
+    },
     getActiveIndex() {
       return activeIndex;
     },
@@ -146,6 +188,7 @@ export async function loadDancerModel(url, { targetHeight = 1.68, onProgress } =
       return idx;
     },
     dispose() {
+      contacts.dispose();
       mixer.stopAllAction();
       model.traverse((node) => {
         if (node.geometry) node.geometry.dispose();
@@ -160,6 +203,50 @@ export async function loadDancerModel(url, { targetHeight = 1.68, onProgress } =
           });
         }
       });
+    },
+  };
+}
+
+// Use the rig's ankle/toe positions to fade a small contact shadow as each foot lifts.
+function createFootShadows(root, model, height) {
+  const feet = ['Left', 'Right'].map(side => ({
+    ankle: model.getObjectByName(side + 'Foot'),
+    toe: model.getObjectByName(side + 'ToeBase'),
+  })).filter(foot => foot.ankle?.isBone && foot.toe?.isBone);
+  if (!feet.length) return { update() {}, dispose() {} };
+  const geometry = new THREE.PlaneGeometry(height * 0.135, height * 0.25);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gradient.addColorStop(0, 'rgba(0,0,0,0.8)');
+  gradient.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 64, 64);
+  const map = new THREE.CanvasTexture(canvas);
+  for (const foot of feet) {
+    foot.shadow = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+      map, transparent: true, depthWrite: false,
+    }));
+    root.add(foot.shadow);
+  }
+  const ankle = new THREE.Vector3(), toe = new THREE.Vector3();
+  return {
+    update() {
+      for (const foot of feet) {
+        root.worldToLocal(foot.ankle.getWorldPosition(ankle));
+        root.worldToLocal(foot.toe.getWorldPosition(toe));
+        const mesh = foot.shadow;
+        mesh.position.lerpVectors(ankle, toe, 0.55);
+        mesh.position.y = 0.002;
+        mesh.rotation.set(-Math.PI / 2, Math.atan2(toe.x - ankle.x, toe.z - ankle.z), 0, 'YXZ');
+        mesh.material.opacity = THREE.MathUtils.clamp(0.68 - toe.y * 4 / height, 0, 0.55);
+      }
+    },
+    dispose() {
+      map.dispose();
+      geometry.dispose();
+      for (const foot of feet) foot.shadow.material.dispose();
     },
   };
 }

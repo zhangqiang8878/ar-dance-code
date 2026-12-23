@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { loadDancerModel, createStageFX } from './dancerLoader.js';
+import { MOBILE_MODEL, loadDancerModel, createStageFX } from './dancerLoader.js';
 
 const ZERO_MATRIX = new THREE.Matrix4().set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1);
 
@@ -25,11 +25,10 @@ export class CardTrackEngine {
 
     this.dancer = null;
     this.stageFX = null;
-    this.currentModelUrl = './models/dancer.glb';
+    this.currentModelUrl = MOBILE_MODEL;
     this.rafId = null;
     this.clock = new THREE.Clock();
 
-    this._initScene();
     this._onResize = this.resize.bind(this);
     window.addEventListener('resize', this._onResize);
   }
@@ -41,7 +40,7 @@ export class CardTrackEngine {
     this.renderer = new THREE.WebGLRenderer({
       alpha: true,
       antialias: true,
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -90,7 +89,7 @@ export class CardTrackEngine {
     } else {
       // Card standing upright on PC screen: +Y points UP, +Z points toward viewer
       this.poseGroup.rotation.set(0, 0, 0);
-      this.poseGroup.position.set(0, -0.58, 0.12);
+      this.poseGroup.position.set(0, -0.36, 0.06);
     }
   }
 
@@ -102,9 +101,12 @@ export class CardTrackEngine {
 
   setModelUrl(url) {
     this.currentModelUrl = url;
-    if (this.isActive) {
-      this._loadDancer(url).catch(() => {});
+    if (this.dancer) {
+      this.poseGroup.remove(this.dancer.root);
+      this.dancer.dispose();
+      this.dancer = null;
     }
+    if (this.isActive) return this._loadDancer(url);
   }
 
   switchDance(index) {
@@ -123,6 +125,8 @@ export class CardTrackEngine {
   }
 
   async activate(modelUrl) {
+    if (!this.renderer) this._initScene();
+    this.setFxEnabled(this.fxEnabled);
     if (modelUrl) this.currentModelUrl = modelUrl;
     this.isActive = true;
     this.targetVisible = false;
@@ -245,18 +249,28 @@ export class CardTrackEngine {
           height: { ideal: 720 },
         },
       });
-    } catch {
+    } catch (error) {
+      if (error.name === 'NotAllowedError') throw error;
       stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
     }
 
+    if (!this.isActive || this.videoEl !== video) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
     this.stream = stream;
+    stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+      if (this.stream !== stream) return;
+      this.deactivate();
+      this.onStateChange('error', '相机已中断，请重试');
+    }, { once: true });
     video.srcObject = stream;
 
     await new Promise((resolve, reject) => {
       video.onloadedmetadata = () => {
         video.setAttribute('width', String(video.videoWidth));
         video.setAttribute('height', String(video.videoHeight));
-        video.play().then(resolve).catch(resolve);
+        video.play().then(resolve, reject);
       };
       video.onerror = reject;
     });
@@ -287,6 +301,7 @@ export class CardTrackEngine {
     }
 
     this._cleanupCamera();
+    if (!this.renderer) return;
     this.anchorGroup.visible = false;
     this.renderer.domElement.style.display = 'none';
   }
@@ -369,7 +384,7 @@ export class CardTrackEngine {
       const dt = Math.min(this.clock.getDelta(), 0.05);
 
       if (this.dancer?.mixer && !this.isPaused) {
-        this.dancer.mixer.update(dt * this.speed);
+        this.dancer.update(dt * this.speed);
       }
 
       if (this.targetVisible && this.popProgress < 1) {
@@ -379,12 +394,13 @@ export class CardTrackEngine {
         this.poseGroup.scale.setScalar(Math.max(0.05, ease));
       }
 
-      if (this.stageFX) {
+      if (this.stageFX?.group.visible && this.targetVisible) {
         const pulse = this.audio ? this.audio.getBeatPulse() : 0;
         this.stageFX.update(dt, pulse);
       }
 
       this.renderer.render(this.scene, this.camera);
+      this.captureFrame?.();
     };
     this.rafId = requestAnimationFrame(tick);
   }
@@ -394,37 +410,5 @@ export class CardTrackEngine {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
-  }
-
-  capturePhoto() {
-    if (!this.isActive) return null;
-    this.renderer.render(this.scene, this.camera);
-    const glCanvas = this.renderer.domElement;
-    const out = document.createElement('canvas');
-    out.width = glCanvas.width;
-    out.height = glCanvas.height;
-    const ctx = out.getContext('2d');
-
-    if (this.videoEl && this.videoEl.videoWidth > 0) {
-      const vw = this.videoEl.videoWidth;
-      const vh = this.videoEl.videoHeight;
-      const vr = vw / vh;
-      const cr = out.width / out.height;
-      let sx = 0,
-        sy = 0,
-        sw = vw,
-        sh = vh;
-      if (vr > cr) {
-        sw = vh * cr;
-        sx = (vw - sw) / 2;
-      } else {
-        sh = vw / cr;
-        sy = (vh - sh) / 2;
-      }
-      ctx.drawImage(this.videoEl, sx, sy, sw, sh, 0, 0, out.width, out.height);
-    }
-
-    ctx.drawImage(glCanvas, 0, 0, out.width, out.height);
-    return out.toDataURL('image/png');
   }
 }

@@ -5,7 +5,8 @@ export class NativeArEngine {
     this.container = container;
     this.isActive = false;
     this.viewerEl = null;
-    this.currentUrl = './models/dancer.glb';
+    this.currentUrl = './models/dancer-mobile.glb';
+    this.clipName = 'SambaDance';
     this.isDefaultModel = true;
   }
 
@@ -46,28 +47,22 @@ export class NativeArEngine {
   }
 
   setAnimationName(clipName) {
-    if (!this.viewerEl) return;
-    if (clipName) {
-      this.viewerEl.setAttribute('animation-name', clipName);
-    } else {
-      this.viewerEl.removeAttribute('animation-name');
-    }
-    try {
-      this.viewerEl.play?.();
-    } catch {}
+    this.clipName = clipName;
+    if (this.isActive) this._syncModel();
   }
 
   _syncModel() {
     if (!this.viewerEl) return;
-    this.viewerEl.setAttribute('src', this.currentUrl);
-    if (this.isDefaultModel) {
-      this.viewerEl.setAttribute('animation-name', 'SambaDance');
-    } else {
-      this.viewerEl.removeAttribute('animation-name');
-    }
-    try {
-      this.viewerEl.play?.();
-    } catch {}
+    const viewer = this.viewerEl;
+    const file = this.isDefaultModel && ['SambaDance', 'WaveHipHop', 'SnakeHipHop'].includes(this.clipName)
+      ? './models/' + this.clipName : null;
+    if (file) viewer.setAttribute('ios-src', file + '.usdz');
+    else viewer.removeAttribute('ios-src');
+    if (this.clipName) viewer.setAttribute('animation-name', this.clipName);
+    else viewer.removeAttribute('animation-name');
+    const src = file ? file + '.glb' : this.currentUrl;
+    if (viewer.getAttribute('src') !== src) viewer.setAttribute('src', src);
+    viewer.play?.();
   }
 
   _buildViewer() {
@@ -84,9 +79,7 @@ export class NativeArEngine {
         }
         <model-viewer
           id="native-model-viewer"
-          src="${this.currentUrl}"
-          ${this.isDefaultModel ? 'animation-name="SambaDance"' : ''}
-          alt="3D 美女跳舞动画"
+          alt="粉色运动装数字人舞蹈"
           ar
           ar-modes="webxr scene-viewer quick-look"
           ar-scale="auto"
@@ -111,5 +104,14 @@ export class NativeArEngine {
     `;
 
     this.viewerEl = this.container.querySelector('#native-model-viewer');
+    const hint = this.container.querySelector('.native-ar-hint');
+    this.viewerEl.addEventListener('error', () => {
+      hint.textContent = '模型未加载，请返回 3D 舞者后重试';
+    });
+    this.viewerEl.addEventListener('load', () => {
+      hint.textContent = this.viewerEl.canActivateAR
+        ? '拖动旋转 · 双指缩放' : '此浏览器仅支持预览，可用系统浏览器打开';
+    });
+    this._syncModel();
   }
 }

@@ -102,18 +102,18 @@ export class AiPersonMatte {
    * Runs neural person segmentation on the current video frame (~20-24 FPS)
    * and uploads a temporally smoothed alpha mask into `this.texture`.
    */
-  update(videoEl) {
-    if (!this.ready || !this.segmenter || !videoEl || videoEl.readyState < 2 || !videoEl.videoWidth) {
+  update(videoEl, time = videoEl?.currentTime) {
+    if (!this.ready || !this.segmenter || !videoEl || videoEl.readyState < 2 || !(videoEl.videoWidth || videoEl.width)) {
       return;
     }
 
     const now = performance.now();
     // Run at ~20-24Hz to keep phone cool & WebGL at smooth 60fps
     if (now - this.lastRunMs < 42) return;
-    if (videoEl.currentTime === this.lastVideoTime && this.prevAlpha) return;
+    if (time === this.lastVideoTime && this.prevAlpha) return;
 
     this.lastRunMs = now;
-    this.lastVideoTime = videoEl.currentTime;
+    this.lastVideoTime = time;
 
     let result = null;
     try {

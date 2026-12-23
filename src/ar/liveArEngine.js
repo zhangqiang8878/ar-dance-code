@@ -1,3 +1,4 @@
+import { PersonOcclusion } from './personOcclusion.js';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { loadDancerModel, createStageFX } from './dancerLoader.js';
@@ -37,7 +38,9 @@ export class LiveArEngine {
     this.isActive = false;
     this.isPaused = false;
     this.speed = 1.0;
-    this.fxEnabled = true;
+    this.fxEnabled = false;
+    this.cameraGeneration = 0;
+    this.lowPower = navigator.deviceMemory <= 4 || navigator.hardwareConcurrency <= 4;
 
     // World-space anchoring state ('idle' | 'scanning' | 'placed')
     this.placementState = 'idle';
@@ -55,9 +58,13 @@ export class LiveArEngine {
 
     // Studio fallback orbit yaw when camera is off (desktop without webcam)
     this.studioOrbitYaw = 0;
+    this.closeup = false;
+    this.portraitBlend = 0;
+    this.portraitTarget = new THREE.Vector3();
 
-    // Unified World-Space 3D Camera Tracker (Hardware 9-axis IMU + Visual Optical-Flow fallback)
+    // Estimated camera rotation from device orientation or optical flow.
     this.worldTracker = new WorldCameraTracker();
+    this.viewDirection = new THREE.Vector3();
     this.scanner = new VisualPlaneScanner({ overlayCanvas: scannerCanvas });
 
     this.dancer = null;
@@ -84,11 +91,11 @@ export class LiveArEngine {
 
     this.renderer = new THREE.WebGLRenderer({
       alpha: true,
-      antialias: true,
-      preserveDrawingBuffer: true,
-      powerPreference: 'high-performance',
+      antialias: !this.lowPower,
+      preserveDrawingBuffer: false,
+      powerPreference: 'default',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.lowPower ? 1 : 1.6));
     this.renderer.setSize(w, h);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -118,7 +125,7 @@ export class LiveArEngine {
     keyLight.position.set(2.0, 4.4, 2.6);
     keyLight.target = this.anchorGroup;
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.mapSize.setScalar(this.lowPower ? 512 : 1024);
     keyLight.shadow.camera.near = 0.5;
     keyLight.shadow.camera.far = 12;
     const d = 2.2;
@@ -140,11 +147,12 @@ export class LiveArEngine {
     const rimPink = new THREE.DirectionalLight(0xff4fd8, 0.55);
     rimPink.position.set(2.2, 1.6, -2.2);
     this.anchorGroup.add(rimPink);
+    this.rims = [rimCyan, rimPink];
 
     // Real floor shadow catcher at y = 0 beneath the anchored dancer
     this.shadowPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(5, 5),
-      new THREE.ShadowMaterial({ opacity: 0.4 })
+      new THREE.ShadowMaterial({ opacity: 0.28 })
     );
     this.shadowPlane.rotation.x = -Math.PI / 2;
     this.shadowPlane.position.y = 0;
@@ -160,6 +168,7 @@ export class LiveArEngine {
       onStatus: this.onHoloStatus,
     });
     this.anchorGroup.add(this.holoVideo.group);
+    this.setFxEnabled(false);
 
     // True 3D Floor Plane Scanning Reticle (slides along physical floor y = 0 in real perspective!)
     this.floorReticle3D = this._createFloorReticle3D();
@@ -254,6 +263,7 @@ export class LiveArEngine {
     }
 
     this.dancer = loaded;
+    this.portraitBone = loaded.model.getObjectByName('Head');
     this.dancer.root.visible = this.subjectType === 'mesh3d';
     this.anchorGroup.add(this.dancer.root);
     return loaded;
@@ -277,12 +287,14 @@ export class LiveArEngine {
    * AND starts the real camera + world-space sensor fusion + automatic plane scan!
    */
   async startSpatialExperience({ fromUserGesture = false, autoScanPlane = true } = {}) {
+    const generation = this.cameraGeneration;
     if (fromUserGesture) {
       await this.worldTracker.requestImuPermission();
     }
+    if (!this.isActive || generation !== this.cameraGeneration) return false;
     this.worldTracker.start();
     const ok = await this.startCamera({ autoScanPlane });
-    if (!ok) {
+    if (this.isActive && ok === false) {
       this._enterStudioFallback();
     }
     return ok;
@@ -314,10 +326,13 @@ export class LiveArEngine {
   }
 
   _enterStudioFallback() {
+    this.worldTracker.stop();
+    this.renderer.toneMappingExposure = 1.12;
     this.scanner.stop();
     this.placementState = 'placed';
     this.spawnProgress = 1;
     this.floorReticle3D.visible = false;
+    this.currentScale = this.targetScale = 1;
     this.anchorWorldPos.set(0, 0, -2.85);
     this.targetAnchorPos.copy(this.anchorWorldPos);
     this.baseFacingYaw = 0;
@@ -348,11 +363,7 @@ export class LiveArEngine {
     this.onPlaneScanChange({ state: 'scanning', progress: 0, featureCount: 0 });
   }
 
-  /**
-   * Places the 3D subject permanently at a fixed World-Space point on physical floor y = 0.
-   * From this moment on, rotating/tilting the phone rotates ONLY the camera — the dancer
-   * remains stationary in the real world!
-   */
+  // Visual mode projects onto an estimated horizontal plane.
   placeAtWorldPoint(worldPoint, featureCount = 0, { animatePop = true } = {}) {
     this.targetAnchorPos.set(worldPoint.x, 0, worldPoint.z);
     this.anchorWorldPos.copy(this.targetAnchorPos);
@@ -364,10 +375,27 @@ export class LiveArEngine {
     );
     this.userYawOffset = 0;
     this.currentYaw = this.baseFacingYaw;
-    this.targetScale = this.currentScale < 0.2 ? 1.0 : this.targetScale;
+    if (this.placementState === 'scanning') {
+      // Keep the top of the dancer below the HUD when looking steeply down at a table.
+      const head = new THREE.Vector3();
+      let scale = 1;
+      while (scale > 0.4) {
+        head.copy(worldPoint);
+        head.y += 1.8 * scale;
+        head.project(this.camera);
+        if (head.z < 1 && head.y < 0.76 && Math.abs(head.x) < 0.85) break;
+        scale -= 0.05;
+      }
+      this.targetScale = this.currentScale = scale;
+    }
 
     this.placementState = 'placed';
     this.floorReticle3D.visible = false;
+    if (this.scanner.state === 'scanning') {
+      this.scanner.state = 'locked';
+      this.scanner.progress = 1;
+      this.scanner.lockFlash = 1;
+    }
     this.anchorGroup.visible = true;
     this.spawnProgress = animatePop ? 0.02 : 1.0;
 
@@ -394,6 +422,7 @@ export class LiveArEngine {
 
   async startCamera({ autoScanPlane = true } = {}) {
     this.stopCamera();
+    const generation = this.cameraGeneration;
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       this.cameraActive = false;
@@ -430,12 +459,16 @@ export class LiveArEngine {
       }
     }
 
+    if (generation !== this.cameraGeneration || !this.isActive) {
+      stream?.getTracks().forEach(track => track.stop());
+      return null;
+    }
     if (!stream) {
       this.cameraActive = false;
       const msg =
         lastError?.name === 'NotAllowedError' || lastError?.name === 'PermissionDeniedError'
-          ? '未授予相机权限，请点击上方按钮开启实景空间 AR'
-          : '未检测到可用摄像头（已切换为 3D 舞台预览模式，请用手机扫码体验真实空间 AR）';
+          ? '相机未授权。请在浏览器网站设置中允许相机后重试'
+          : '相机不可用或正被占用，当前为预览模式';
       this.onCameraStateChange('denied', msg);
       return false;
     }
@@ -447,9 +480,23 @@ export class LiveArEngine {
 
     try {
       await this.videoEl.play();
-    } catch {}
+    } catch {
+      if (this.stream !== stream) return null;
+      this.stopCamera();
+      this.onCameraStateChange('denied', '相机画面无法播放，请重新开启');
+      return false;
+    }
+    if (this.stream !== stream) return null;
+    stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+      if (this.stream !== stream) return;
+      this.stopCamera();
+      this._enterStudioFallback();
+      this.onCameraStateChange('denied', '相机已中断，请重新开启');
+    }, { once: true });
 
     this.cameraActive = true;
+    this.closeup = false;
+    this.portraitBlend = 0;
     this.camera.position.set(0, EYE_HEIGHT_METERS, 0);
     this.worldTracker.start();
     this.onCameraStateChange('active', '');
@@ -463,7 +510,20 @@ export class LiveArEngine {
     return true;
   }
 
+  async setOcclusion(enabled) {
+    this.occlusion ??= new PersonOcclusion(this.scene);
+    this.occlusion.reset();
+    this.occlusionEnabled = false;
+    if (!enabled) return false;
+    const ready = await this.occlusion.matte.ensureLoaded();
+    this.occlusionEnabled = ready && this.cameraActive;
+    return this.occlusionEnabled;
+  }
+
   stopCamera() {
+    this.occlusion?.reset();
+    this.occlusionEnabled = false;
+    this.cameraGeneration++;
     this.scanner.stop();
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());
@@ -477,7 +537,11 @@ export class LiveArEngine {
   async flipCamera() {
     this.facingMode = this.facingMode === 'environment' ? 'user' : 'environment';
     if (this.isActive) {
-      await this.startCamera({ autoScanPlane: this.facingMode === 'environment' });
+      const ok = await this.startCamera({ autoScanPlane: this.facingMode === 'environment' });
+      if (!ok) {
+        if (this.isActive && ok === false) this._enterStudioFallback();
+        return null;
+      }
     }
     return this.facingMode;
   }
@@ -494,6 +558,7 @@ export class LiveArEngine {
 
   setFxEnabled(enabled) {
     this.fxEnabled = enabled;
+    for (const light of this.rims) light.visible = enabled;
     if (this.stageFX) {
       this.stageFX.group.visible = enabled;
     }
@@ -513,16 +578,6 @@ export class LiveArEngine {
       this.targetAnchorPos.set(0, 0, -2.85);
       this.studioOrbitYaw = 0;
     }
-  }
-
-  /**
-   * Re-requests iOS hardware orientation permission if user previously skipped it,
-   * and returns the active sensor mode ('imu' | 'visual').
-   */
-  async ensureImuActive() {
-    const granted = await this.worldTracker.requestImuPermission();
-    this.worldTracker.start();
-    return granted;
   }
 
   _bindGestures() {
@@ -681,11 +736,44 @@ export class LiveArEngine {
     this.scanner.resize(w, h);
   }
 
+  _framePreview(dt) {
+    const camera = this.camera;
+    const distance = Math.max(2.84, 1.33 / camera.aspect);
+    const close = this.closeup && this.portraitBone && this.subjectType === 'mesh3d';
+    const rate = 1 - Math.exp(-dt * 8);
+    if (this.portraitBone && (close || this.portraitBlend > .001)) {
+      const head = this.portraitBone.getWorldPosition(this.viewDirection);
+      head.y += .025 * this.currentScale;
+      if (this.portraitBlend === 0) this.portraitTarget.copy(head);
+      else this.portraitTarget.lerp(head, 1 - Math.exp(-dt * 21));
+    }
+    this.portraitBlend += ((close ? 1 : 0) - this.portraitBlend) * rate;
+    if (this.portraitBlend < .001) this.portraitBlend = 0;
+    const target = this.viewDirection.set(0,.88,-2.85).lerp(this.portraitTarget,this.portraitBlend);
+    const closeDistance = Math.max(.48,.36 / camera.aspect) * this.currentScale;
+    camera.position.copy(target);
+    camera.position.z += THREE.MathUtils.lerp(distance,closeDistance,this.portraitBlend);
+    camera.position.y += THREE.MathUtils.lerp(.27,.025*this.currentScale,this.portraitBlend);
+    camera.lookAt(target);
+    camera.updateMatrixWorld();
+  }
+
   _startLoop() {
     if (this.rafId) return;
+    let lastCheck = performance.now(), frames = 0;
     const tick = () => {
       if (!this.isActive) return;
       this.rafId = requestAnimationFrame(tick);
+      frames++;
+      const elapsed = performance.now() - lastCheck;
+      if (elapsed > 3000) {
+        const ratio = this.renderer.getPixelRatio();
+        if (elapsed < 4000 && frames / elapsed < 0.024 && ratio > 1) {
+          this.renderer.setPixelRatio(Math.max(1, ratio - 0.25));
+        }
+        frames = 0;
+        lastCheck = performance.now();
+      }
 
       const dt = Math.min(this.clock.getDelta(), 0.05);
 
@@ -693,7 +781,15 @@ export class LiveArEngine {
         // 1. Update visual corner/flow scanner on live rear camera frames
         const scan = this.scanner.update(this.videoEl, {
           mirrored: this.facingMode === 'user',
+          allowAuto: !this.worldTracker.imuReceived ||
+            this.camera.getWorldDirection(this.viewDirection).y < -0.1,
         });
+
+        // Approximate exposure from the same low-resolution frame used by the scanner.
+        if (this.scanner.brightness != null) {
+          const exposure = THREE.MathUtils.clamp(0.71 + this.scanner.brightness / 320, 0.78, 1.30);
+          this.renderer.toneMappingExposure += (exposure - this.renderer.toneMappingExposure) * dt * 2;
+        }
 
         // 2. If hardware IMU is unavailable, integrate real background optical-flow into camera quaternion
         if (!this.worldTracker.imuReceived && (scan.flowDelta.dx || scan.flowDelta.dy)) {
@@ -705,21 +801,22 @@ export class LiveArEngine {
           );
         }
 
-        // 3. Drive Three.js camera 1:1 with physical phone world orientation (Unified World Coordinate System!)
+        // 3. Simulate rotation about a fixed viewpoint.
         this.camera.position.set(0, EYE_HEIGHT_METERS, 0);
         this.worldTracker.applyToCamera(this.camera, dt);
         this.camera.updateMatrixWorld();
 
-        // 4. Handle automatic floor plane scanning -> 3D reticle glides on floor y=0 -> auto-anchors in world space!
+        // 4. Place on the estimated plane after stable visual tracking.
         if (this.placementState === 'scanning') {
           const ndcX = (scan.planeCentroid.x - 0.5) * 2;
           const ndcY = -(scan.planeCentroid.y - 0.5) * 2;
           const hit = this.worldTracker.raycastFloorPlane(this.camera, ndcX, ndcY, 0);
           this.floorReticle3D.position.copy(hit.point);
           this.floorReticle3D.rotation.y += dt * 1.1;
-          this.floorReticle3D.visible = true;
+          this.floorReticle3D.visible = hit.hitFloor;
 
-          if (scan.justLocked) {
+          if (scan.justLocked && !hit.hitFloor) this.scanner.startScan();
+          if (scan.justLocked && hit.hitFloor) {
             this.placeAtWorldPoint(hit.point, scan.featureCount, { animatePop: true });
           } else {
             this.onPlaneScanChange({
@@ -733,16 +830,13 @@ export class LiveArEngine {
       } else {
         // No-camera desktop studio preview mode
         this.floorReticle3D.visible = false;
-        this.camera.position.set(0, 1.15, 0.2);
-        this.camera.lookAt(0, 0.88, -2.85);
-        this.camera.updateMatrixWorld();
       }
 
       // 5. Update dancer animation / hologram video
       const pulse = this.audio ? this.audio.getBeatPulse() : 0;
       if (this.subjectType === 'mesh3d') {
         if (this.dancer?.mixer && !this.isPaused && this.anchorGroup.visible) {
-          this.dancer.mixer.update(dt * this.speed);
+          this.dancer.update(dt * this.speed);
         }
       } else if (this.anchorGroup.visible) {
         this.holoVideo.update(dt, pulse);
@@ -772,7 +866,9 @@ export class LiveArEngine {
       this.anchorGroup.scale.setScalar(this.currentScale * spawnScale);
       this.anchorGroup.rotation.y = this.currentYaw;
 
-      if (this.stageFX) {
+      if (!this.cameraActive) this._framePreview(dt);
+
+      if (this.stageFX?.group.visible) {
         this.stageFX.update(dt, pulse);
       }
 
@@ -792,7 +888,13 @@ export class LiveArEngine {
         });
       }
 
+      if (this.occlusionEnabled && this.cameraActive && this.placementState === 'placed') {
+        this.occlusion.update(this.videoEl, this.camera.aspect, this.facingMode === 'user');
+      } else if (this.occlusion) {
+        this.occlusion.layer.visible = false;
+      }
       this.renderer.render(this.scene, this.camera);
+      this.captureFrame?.();
     };
     this.rafId = requestAnimationFrame(tick);
   }
@@ -802,66 +904,5 @@ export class LiveArEngine {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
-  }
-
-  capturePhoto() {
-    this.renderer.render(this.scene, this.camera);
-    const glCanvas = this.renderer.domElement;
-    const outW = glCanvas.width;
-    const outH = glCanvas.height;
-
-    const out = document.createElement('canvas');
-    out.width = outW;
-    out.height = outH;
-    const ctx = out.getContext('2d');
-
-    if (this.cameraActive && this.videoEl.videoWidth > 0 && this.videoEl.videoHeight > 0) {
-      const vw = this.videoEl.videoWidth;
-      const vh = this.videoEl.videoHeight;
-      const videoRatio = vw / vh;
-      const canvasRatio = outW / outH;
-
-      let sx = 0,
-        sy = 0,
-        sw = vw,
-        sh = vh;
-      if (videoRatio > canvasRatio) {
-        sw = vh * canvasRatio;
-        sx = (vw - sw) / 2;
-      } else {
-        sh = vw / canvasRatio;
-        sy = (vh - sh) / 2;
-      }
-
-      ctx.save();
-      if (this.facingMode === 'user') {
-        ctx.translate(outW, 0);
-        ctx.scale(-1, 1);
-      }
-      ctx.drawImage(this.videoEl, sx, sy, sw, sh, 0, 0, outW, outH);
-      ctx.restore();
-    } else {
-      const grad = ctx.createRadialGradient(outW * 0.5, outH * 0.35, 20, outW * 0.5, outH * 0.5, outH * 0.75);
-      grad.addColorStop(0, '#2c1557');
-      grad.addColorStop(0.6, '#140b2c');
-      grad.addColorStop(1, '#080614');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, outW, outH);
-    }
-
-    ctx.drawImage(glCanvas, 0, 0, outW, outH);
-
-    const pad = Math.round(outW * 0.035);
-    const fontSize = Math.max(18, Math.round(outW * 0.026));
-    ctx.save();
-    ctx.font = `600 ${fontSize}px "Microsoft YaHei", "PingFang SC", sans-serif`;
-    ctx.fillStyle = 'rgba(255,255,255,0.82)';
-    ctx.shadowColor = 'rgba(0,0,0,0.65)';
-    ctx.shadowBlur = 8;
-    ctx.textAlign = 'right';
-    ctx.fillText('AR 实景三维空间热舞', outW - pad, outH - pad);
-    ctx.restore();
-
-    return out.toDataURL('image/png');
   }
 }

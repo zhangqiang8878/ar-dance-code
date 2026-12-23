@@ -1,4 +1,8 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   base: './',
@@ -7,6 +11,10 @@ export default defineConfig({
     assetsDir: 'assets',
     target: 'es2020',
     rollupOptions: {
+      input: {
+        main: path.resolve(__dirname, 'index.html'),
+        simple: path.resolve(__dirname, 'simple.html'),
+      },
       output: {
         manualChunks: {
           three: ['three'],

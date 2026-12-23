@@ -230,6 +230,57 @@ async function generate() {
     .png({ compressionLevel: 9 })
     .toFile(path.join(OUTPUT_DIR, 'ar-code-qr.png'));
 
+  // 1b. Generate dedicated Minimal Pure-Dancer AR QR SVG & PNG (points to ./simple.html)
+  const simpleUrl = new URL('simple.html', url.endsWith('/') ? url : `${url}/`).href;
+  const simpleQrSvg = await QRCode.toString(simpleUrl, {
+    type: 'svg',
+    errorCorrectionLevel: 'H',
+    margin: 3,
+    width: 1024,
+    color: {
+      dark: '#0f1024',
+      light: '#ffffff',
+    },
+  });
+  await fs.writeFile(path.join(OUTPUT_DIR, 'ar-code-simple.svg'), simpleQrSvg, 'utf8');
+
+  const simpleQrBuffer = await QRCode.toBuffer(simpleUrl, {
+    type: 'png',
+    errorCorrectionLevel: 'H',
+    margin: 2,
+    width: 860,
+    color: {
+      dark: '#0f1024',
+      light: '#ffffff',
+    },
+  });
+
+  const simpleBackdropSvg = `
+    <svg width="1024" height="1160" viewBox="0 0 1024 1160" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="sbg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#0b1529"/>
+          <stop offset="50%" stop-color="#141838"/>
+          <stop offset="100%" stop-color="#1f1038"/>
+        </linearGradient>
+        <linearGradient id="saccent" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#38e8ff"/>
+          <stop offset="100%" stop-color="#ff4fd8"/>
+        </linearGradient>
+      </defs>
+      <rect width="1024" height="1160" rx="44" fill="url(#sbg)"/>
+      <rect x="20" y="20" width="984" height="1120" rx="34" fill="none" stroke="url(#saccent)" stroke-width="5" stroke-opacity="0.85"/>
+      <rect x="62" y="62" width="900" height="900" rx="28" fill="#ffffff"/>
+      <text x="512" y="1032" text-anchor="middle" fill="#ffffff" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="38" font-weight="700" letter-spacing="2">极简 AR 码 · 扫码直开相机纯看跳舞</text>
+      <text x="512" y="1088" text-anchor="middle" fill="#7dd3fc" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="500">${escapeXml(simpleUrl)}</text>
+    </svg>
+  `;
+
+  await sharp(Buffer.from(simpleBackdropSvg))
+    .composite([{ input: simpleQrBuffer, top: 82, left: 82 }])
+    .png({ compressionLevel: 9 })
+    .toFile(path.join(OUTPUT_DIR, 'ar-code-simple.png'));
+
   // 2. Generate Printable High-Feature MindAR Tracking Card (1200x1600)
   const cardW = 1200;
   const cardH = 1600;
@@ -375,7 +426,16 @@ async function generate() {
     </header>
     <div class="grid">
       <div class="card">
-        <h2>纯 AR 二维码（快速扫码）</h2>
+        <h2>极简纯舞者 AR 码（直开相机 · 零按钮）</h2>
+        <p>扫码直接触发相机权限，全屏只有舞者在实景中跳舞，无任何按钮和界面干扰。<br/><a class="url" style="margin-top:6px;font-size:12px;" href="${escapeXml(simpleUrl)}" target="_blank" rel="noopener">${escapeXml(simpleUrl)}</a></p>
+        <img src="./ar-code-simple.png" alt="极简纯舞者 AR 二维码" />
+        <div class="actions hide-print">
+          <a class="btn" href="./ar-code-simple.png" download="ar-code-simple.png">下载极简 PNG</a>
+          <a class="btn secondary" href="./ar-code-simple.svg" download="ar-code-simple.svg">下载极简 SVG</a>
+        </div>
+      </div>
+      <div class="card">
+        <h2>完整版 AR 二维码（多模式 / 录像 / 换舞）</h2>
         <p>使用手机扫码，先预览舞蹈，再点击开启相机或空间 AR。</p>
         <img src="./ar-code-qr.png" alt="AR 二维码" />
         <div class="actions hide-print">
@@ -403,6 +463,8 @@ async function generate() {
   console.log('[AR Code] Generated:');
   console.log('  - output/ar-code-qr.png');
   console.log('  - output/ar-code-qr.svg');
+  console.log('  - output/ar-code-simple.png');
+  console.log('  - output/ar-code-simple.svg');
   console.log('  - output/ar-card-printable.png');
   console.log('  - output/preview.html');
   console.log('  - public/ar-card-preview.png');

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AR 码成品预览 — 手机扫码体验 3D 美女热舞</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+      background: radial-gradient(circle at top, #1f1147, #09071a 70%);
+      color: #f8fafc;
+      padding: 28px 20px 60px;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    header { text-align: center; margin-bottom: 28px; }
+    h1 { margin: 0 0 8px; font-size: 28px; background: linear-gradient(90deg, #ff4fd8, #ffd166, #38e8ff); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+    .url { display: inline-block; padding: 6px 14px; border-radius: 999px; background: rgba(255,255,255,0.08); color: #93c5fd; font-size: 14px; text-decoration: none; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 28px; align-items: start; }
+    .card {
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 22px;
+      padding: 20px;
+      text-align: center;
+      backdrop-filter: blur(12px);
+    }
+    .card h2 { margin: 0 0 8px; font-size: 19px; color: #fde68a; }
+    .card p { margin: 0 0 16px; font-size: 13px; color: #cbd5e1; line-height: 1.6; }
+    .card img { width: 100%; max-width: 460px; border-radius: 14px; box-shadow: 0 18px 50px rgba(0,0,0,0.5); }
+    .actions { margin-top: 14px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    .btn {
+      padding: 9px 18px; border-radius: 10px; border: none; cursor: pointer;
+      background: linear-gradient(135deg, #ff4fd8, #6366f1); color: #fff; font-weight: 600;
+      text-decoration: none; font-size: 14px;
+    }
+    .btn.secondary { background: rgba(255,255,255,0.12); }
+    @media print {
+      body { background: #fff; padding: 0; }
+      header, .hide-print, .card:first-child { display: none !important; }
+      .card { border: none; padding: 0; background: none; }
+      .card img { max-width: 100%; box-shadow: none; border-radius: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>AR 实景 3D 美女热舞 — AR 码成品页</h1>
+      <a class="url" href="https://zhangqiang8878.github.io/ar-dance-code/" target="_blank" rel="noopener">https://zhangqiang8878.github.io/ar-dance-code/</a>
+    </header>
+    <div class="grid">
+      <div class="card">
+        <h2>纯 AR 二维码（快速扫码）</h2>
+        <p>使用手机自带相机或微信扫一扫，直接打开实景相机看到 3D 美女跳舞动画。</p>
+        <img src="./ar-code-qr.png" alt="AR 二维码" />
+        <div class="actions hide-print">
+          <a class="btn" href="./ar-code-qr.png" download="ar-code-qr.png">下载 PNG</a>
+          <a class="btn secondary" href="./ar-code-qr.svg" download="ar-code-qr.svg">下载 SVG</a>
+        </div>
+      </div>
+      <div class="card">
+        <h2>AR 追踪卡片（支持打印 & 对准屏幕追踪）</h2>
+        <p>既可直接扫码打开，又可在页面的「卡片追踪」模式下将镜头对准本卡片，让 3D 美女实时站在卡片表面跳舞！</p>
+        <img src="./ar-card-printable.png" alt="AR 追踪卡片" />
+        <div class="actions hide-print">
+          <a class="btn" href="./ar-card-printable.png" download="ar-card-printable.png">下载高清追踪卡片</a>
+          <button class="btn secondary" onclick="window.print()">打印追踪卡片</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

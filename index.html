@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#09071a" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <title>AR 实景三维热舞 · 扫码即看 3D 美女跳舞</title>
+</head>
+<body>
+  <div id="app" class="app-root">
+    <!-- Studio fallback gradient background (visible when camera is off) -->
+    <div id="studio-backdrop" class="studio-backdrop"></div>
+
+    <!-- Live rear/front camera feed for Mode 1 -->
+    <video id="live-camera-video" class="live-camera-video" autoplay muted playsinline webkit-playsinline></video>
+
+    <!-- Mode 1: Three.js transparent Live AR canvas mount -->
+    <div id="live-ar-layer" class="ar-layer"></div>
+
+    <!-- Mode 2: MindAR Card Tracking video + Three.js canvas mount -->
+    <div id="card-ar-layer" class="ar-layer card-ar-layer"></div>
+
+    <!-- Mode 3: Native Space AR (<model-viewer>) mount -->
+    <div id="native-ar-layer" class="native-ar-layer"></div>
+
+    <!-- Top Glass Navigation Bar -->
+    <header class="top-hud">
+      <div class="mode-switcher" role="tablist" aria-label="AR 模式切换">
+        <button class="mode-tab active" data-mode="live" role="tab" aria-selected="true">实景AR</button>
+        <button class="mode-tab" data-mode="card" role="tab" aria-selected="false">卡片追踪</button>
+        <button class="mode-tab" data-mode="native" role="tab" aria-selected="false">空间AR</button>
+      </div>
+
+      <div class="top-actions">
+        <button id="btn-flip-cam" class="icon-pill" title="切换前后摄像头" aria-label="切换前后摄像头">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/>
+            <path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/>
+            <circle cx="12" cy="12" r="3"/>
+            <path d="m18 22-3-3 3-3"/>
+            <path d="m6 2 3 3-3 3"/>
+          </svg>
+        </button>
+        <button id="btn-help" class="icon-pill" title="使用帮助与 AR 追踪卡片" aria-label="使用帮助">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1"/>
+            <rect x="14" y="3" width="7" height="7" rx="1"/>
+            <rect x="3" y="14" width="7" height="7" rx="1"/>
+            <path d="M14 14h3v3h-3zM20 14v3h-3M14 20h6"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Status Toast -->
+    <div id="status-toast" class="status-toast" aria-live="polite"></div>
+
+    <!-- Camera Start CTA (shown when camera isn't active in Live AR mode) -->
+    <div id="camera-cta-wrap" class="camera-cta-wrap hidden">
+      <button id="btn-start-camera" class="camera-cta-btn">
+        <span class="cam-dot"></span>
+        <span>开启手机实景相机</span>
+      </button>
+      <p id="camera-cta-sub" class="camera-cta-sub">允许摄像头权限后，3D 美女将实时出现在您的真实画面中</p>
+    </div>
+
+    <!-- Card Tracking Scanning Reticle (shown in Mode 2 while scanning) -->
+    <div id="card-scan-overlay" class="card-scan-overlay hidden">
+      <div class="scan-frame">
+        <span class="corner tl"></span>
+        <span class="corner tr"></span>
+        <span class="corner bl"></span>
+        <span class="corner br"></span>
+        <div class="scan-laser"></div>
+      </div>
+      <div id="card-scan-text" class="scan-text">请将镜头对准 AR 追踪卡片</div>
+    </div>
+
+    <!-- Card Pose Switcher Pill (visible in Mode 2) -->
+    <div id="card-pose-bar" class="card-pose-bar hidden">
+      <button id="btn-pose-flat" class="pose-chip active">桌面平放</button>
+      <button id="btn-pose-vertical" class="pose-chip">电脑竖屏</button>
+    </div>
+
+    <!-- Bottom AR Controls HUD -->
+    <footer id="bottom-hud" class="bottom-hud">
+      <!-- Live AR gesture hint & 360 rotation bar -->
+      <div id="live-slider-row" class="slider-row">
+        <span class="slider-label">旋转 360°</span>
+        <input id="rotate-slider" type="range" min="-180" max="180" value="0" step="1" aria-label="旋转角度" />
+        <button id="btn-reset-pos" class="mini-reset-btn">复位</button>
+      </div>
+
+      <div class="control-dock">
+        <button id="btn-play" class="dock-btn" title="暂停/播放舞蹈">
+          <span class="dock-icon" id="icon-play">⏸</span>
+          <span class="dock-label" id="label-play">暂停</span>
+        </button>
+
+        <button id="btn-speed" class="dock-btn" title="切换舞蹈速度">
+          <span class="dock-icon" id="icon-speed">1.0x</span>
+          <span class="dock-label">舞速</span>
+        </button>
+
+        <button id="btn-music" class="dock-btn" title="开启/关闭节拍音乐">
+          <span class="dock-icon">🎵</span>
+          <span class="dock-label">节拍</span>
+        </button>
+
+        <button id="btn-shutter" class="shutter-btn" title="AR 实景拍照" aria-label="AR 实景拍照">
+          <span class="shutter-inner"></span>
+        </button>
+
+        <button id="btn-fx" class="dock-btn active" title="切换 AR 舞台光效">
+          <span class="dock-icon">✨</span>
+          <span class="dock-label">光效</span>
+        </button>
+
+        <button id="btn-gyro" class="dock-btn" title="切换陀螺仪体感视角">
+          <span class="dock-icon">🧭</span>
+          <span class="dock-label">体感</span>
+        </button>
+
+        <button id="btn-upload" class="dock-btn" title="替换自定义 3D 模型 (.glb)">
+          <span class="dock-icon">💃</span>
+          <span class="dock-label">换模型</span>
+        </button>
+      </div>
+
+      <div id="gesture-tip" class="gesture-tip">
+        单指拖动摆放位置 · 双指缩放/旋转 · 双击画面复位
+      </div>
+    </footer>
+
+    <!-- Hidden file input for replacing custom .glb/.gltf 3D models -->
+    <input id="model-file-input" type="file" accept=".glb,.gltf" hidden />
+
+    <!-- Initial Model Loading Splash -->
+    <div id="loading-splash" class="loading-splash">
+      <div class="loader-card">
+        <div class="loader-ring"></div>
+        <h2>AR 实景三维热舞</h2>
+        <p id="loading-text">正在召唤 3D 舞者模型...</p>
+        <div class="progress-track">
+          <div id="loading-bar" class="progress-fill" style="width: 12%"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- AR Photo Preview Modal -->
+    <div id="photo-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal-sheet photo-sheet">
+        <div class="modal-head">
+          <h3>AR 实景合影</h3>
+          <button id="btn-close-photo" class="modal-close" aria-label="关闭">✕</button>
+        </div>
+        <div class="photo-preview-box">
+          <img id="photo-preview-img" alt="AR 实景拍照结果" />
+        </div>
+        <p class="photo-tip">手机端可长按上方照片保存至相册，或点击下方下载</p>
+        <div class="modal-actions">
+          <a id="btn-download-photo" class="primary-btn" download="ar-dancer-photo.png">下载原图</a>
+          <button id="btn-retake-photo" class="secondary-btn">继续拍摄</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Help & AR Tracking Card Modal -->
+    <div id="help-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal-sheet help-sheet">
+        <div class="modal-head">
+          <h3>AR 使用指南 &amp; 追踪卡片</h3>
+          <button id="btn-close-help" class="modal-close" aria-label="关闭">✕</button>
+        </div>
+        <div class="help-body">
+          <ul class="help-list">
+            <li><strong>实景 AR（默认）</strong>：打开后置相机直接把 3D 美女放在桌面/手掌/房间中，单指拖动位置、双指缩放与旋转、点击中间快门拍 AR 合影。</li>
+            <li><strong>卡片追踪</strong>：切换至「卡片追踪」并将镜头对准下方 AR 追踪卡片（打印或在电脑屏幕打开均可），3D 美女将实时锁定站在卡片上跳舞！</li>
+            <li><strong>空间 AR</strong>：支持 iOS AR Quick Look 与 Android ARCore 地面平面识别，可在系统浏览器中 360° 走动环绕观看。</li>
+            <li><strong>自定义模型</strong>：点击右下角「换模型」可加载您本地的任意 <code>.glb</code> 骨骼动画模型。</li>
+          </ul>
+          <div class="help-card-box">
+            <img src="./ar-card-preview.png" alt="AR 追踪卡片预览" />
+            <a class="secondary-btn small-btn" href="./ar-card-preview.png" download="ar-tracking-card.png">保存 AR 追踪卡片</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+{
+  "name": "ar-dance-code",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Scan the AR Code to view a 3D dancing beauty in live mobile AR (Live Camera AR, MindAR Card Tracking, and Native WebXR/Quick Look).",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "generate:code": "node scripts/generate-ar-code.mjs",
+    "compile:target": "node scripts/compile-mind-target.mjs",
+    "ar:all": "npm run generate:code && npm run compile:target && npm run build"
+  },
+  "dependencies": {
+    "@google/model-viewer": "4.0.0",
+    "three": "0.169.0"
+  },
+  "devDependencies": {
+    "qrcode": "^1.5.4",
+    "sharp": "^0.33.5",
+    "vite": "^6.0.0"
+  }
+}

@@ -8,6 +8,14 @@ import { getDanceDisplayName } from './ar/dancerLoader.js';
 const DEFAULT_MODEL_URL = './models/dancer.glb';
 const DANCE_ICONS = ['💃', '🔥', '✨', '🎵'];
 
+const KEY_MODE_LABELS = {
+  green: '绿幕抠像（GPU YCbCr + 去绿边）',
+  blue: '蓝幕抠像（GPU YCbCr + 去蓝边）',
+  black: '黑底发光抠像（适配暗底 AI 舞蹈视频）',
+  alphaSplit: '左右透明通道 MP4（左彩图 + 右 Alpha 遮罩）',
+  ai: '端侧 AI 智能人像抠图（支持任意普通背景视频）',
+};
+
 const els = {
   studioBackdrop: document.getElementById('studio-backdrop'),
   liveVideo: document.getElementById('live-camera-video'),
@@ -37,6 +45,18 @@ const els = {
   btnPoseVertical: document.getElementById('btn-pose-vertical'),
 
   bottomHud: document.getElementById('bottom-hud'),
+  holoBar: document.getElementById('holo-bar'),
+  holoChips: Array.from(document.querySelectorAll('.holo-chip[data-key-mode]')),
+  btnToggleTune: document.getElementById('btn-toggle-tune'),
+  holoTunePanel: document.getElementById('holo-tune-panel'),
+  btnCloseTune: document.getElementById('btn-close-tune'),
+  btnHoloStyle: document.getElementById('btn-holo-style'),
+  btnHoloSound: document.getElementById('btn-holo-sound'),
+  tuneSimilarity: document.getElementById('tune-similarity'),
+  tuneSmoothness: document.getElementById('tune-smoothness'),
+  tuneSpill: document.getElementById('tune-spill'),
+  tuneBottomFade: document.getElementById('tune-bottomfade'),
+
   danceBar: document.getElementById('dance-bar'),
   liveSliderRow: document.getElementById('live-slider-row'),
   rotateSlider: document.getElementById('rotate-slider'),
@@ -53,7 +73,10 @@ const els = {
   btnFx: document.getElementById('btn-fx'),
   btnGyro: document.getElementById('btn-gyro'),
   btnUpload: document.getElementById('btn-upload'),
+  iconUpload: document.getElementById('icon-upload'),
+  labelUpload: document.getElementById('label-upload'),
   modelFileInput: document.getElementById('model-file-input'),
+  videoFileInput: document.getElementById('video-file-input'),
 
   loadingSplash: document.getElementById('loading-splash'),
   loadingText: document.getElementById('loading-text'),
@@ -70,15 +93,18 @@ const els = {
 };
 
 const state = {
-  mode: 'live', // 'live' | 'card' | 'native'
+  mode: 'live', // 'live' | 'holo' | 'card' | 'native'
   paused: false,
   speeds: [0.7, 1.0, 1.35],
   speedIdx: 1,
   fxEnabled: true,
   activeDanceIdx: 0,
+  holoStyleOn: false,
+  holoSoundOn: false,
   currentModelUrl: DEFAULT_MODEL_URL,
   isDefaultModel: true,
   customObjectUrl: null,
+  customVideoUrl: null,
   switching: false,
 };
 
@@ -95,6 +121,8 @@ function showToast(msg, duration = 2600) {
 
 const audio = new StageAudio();
 
+const isLiveEngineMode = (m) => m === 'live' || m === 'holo';
+
 const liveEngine = new LiveArEngine({
   container: els.liveLayer,
   videoEl: els.liveVideo,
@@ -104,8 +132,11 @@ const liveEngine = new LiveArEngine({
     els.loadingBar.style.width = `${Math.max(12, pct)}%`;
     els.loadingText.textContent = `正在加载 3D 真人舞者与舞蹈动画... ${pct}%`;
   },
+  onHoloStatus(msg) {
+    showToast(msg, 2600);
+  },
   onCameraStateChange(camState, message) {
-    if (state.mode !== 'live') return;
+    if (!isLiveEngineMode(state.mode)) return;
     if (camState === 'active') {
       els.studioBackdrop.classList.add('camera-on');
       els.cameraCtaWrap.classList.add('hidden');
@@ -120,7 +151,7 @@ const liveEngine = new LiveArEngine({
     }
   },
   onPlaneScanChange({ state: scanState, progress, featureCount }) {
-    if (state.mode !== 'live') {
+    if (!isLiveEngineMode(state.mode)) {
       els.planeScanHud.classList.add('hidden');
       return;
     }
@@ -134,10 +165,11 @@ const liveEngine = new LiveArEngine({
           : `自动扫描相机平面特征... ${pct}%`;
     } else if (scanState === 'locked') {
       els.planeScanHud.classList.add('hidden');
+      const subjectLabel = state.mode === 'holo' ? '全息真人舞者' : '3D 真人舞者';
       showToast(
         featureCount > 0
-          ? `✓ 已识别 ${featureCount} 个平面特征点，自动放置 3D 真人舞者！`
-          : '✓ 平面锁定完成，已自动放置 3D 真人舞者！',
+          ? `✓ 已识别 ${featureCount} 个平面特征点，自动放置${subjectLabel}！`
+          : `✓ 平面锁定完成，已自动放置${subjectLabel}！`,
         2800
       );
     } else {
@@ -172,14 +204,20 @@ const nativeEngine = new NativeArEngine({
   container: els.nativeLayer,
 });
 
+function syncHoloTuneSliders() {
+  const p = liveEngine.holoVideo.getShaderParams();
+  els.tuneSimilarity.value = String(p.similarity);
+  els.tuneSmoothness.value = String(p.smoothness);
+  els.tuneSpill.value = String(p.spill);
+  els.tuneBottomFade.value = String(p.bottomFade);
+}
+
 function renderDanceButtons() {
   const clips = liveEngine.getDanceClips();
-  if (!clips.length || clips.length === 1) {
-    els.danceBar.classList.add('hidden');
-    return;
-  }
+  const showDanceBar = (state.mode === 'live' || state.mode === 'card') && clips.length > 1;
+  els.danceBar.classList.toggle('hidden', !showDanceBar);
+  if (!clips.length) return;
 
-  els.danceBar.classList.remove('hidden');
   els.danceBar.innerHTML = clips
     .map((clip, i) => {
       const icon = DANCE_ICONS[i % DANCE_ICONS.length];
@@ -191,8 +229,7 @@ function renderDanceButtons() {
 
   els.danceBar.querySelectorAll('.dance-chip').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const idx = Number(btn.dataset.danceIndex);
-      selectDance(idx);
+      selectDance(Number(btn.dataset.danceIndex));
     });
   });
 }
@@ -222,18 +259,31 @@ function updateHudForMode(mode) {
   });
 
   const isLive = mode === 'live';
+  const isHolo = mode === 'holo';
+  const isLiveStack = isLive || isHolo;
   const isCard = mode === 'card';
   const isNative = mode === 'native';
 
-  els.btnRescan.classList.toggle('hidden', !isLive);
-  els.btnFlipCam.classList.toggle('hidden', !isLive);
+  els.btnRescan.classList.toggle('hidden', !isLiveStack);
+  els.btnFlipCam.classList.toggle('hidden', !isLiveStack);
   els.bottomHud.classList.toggle('hidden', isNative);
-  els.liveSliderRow.classList.toggle('hidden', !isLive);
-  els.btnGyro.classList.toggle('hidden', !isLive);
+  els.liveSliderRow.classList.toggle('hidden', !isLiveStack);
+  els.btnGyro.classList.toggle('hidden', !isLiveStack);
+  els.holoBar.classList.toggle('hidden', !isHolo);
   els.cardPoseBar.classList.toggle('hidden', !isCard);
   els.cardLayer.classList.toggle('active', isCard);
 
-  if (!isLive) {
+  if (!isHolo) {
+    els.holoTunePanel.classList.add('hidden');
+  }
+
+  // Rightmost dock action adapts to mode: Upload Video in Holo mode, Swap GLB in 3D modes
+  els.iconUpload.textContent = isHolo ? '🎬' : '📂';
+  els.labelUpload.textContent = isHolo ? '传视频' : '换模型';
+
+  renderDanceButtons();
+
+  if (!isLiveStack) {
     els.planeScanHud.classList.add('hidden');
     els.cameraCtaWrap.classList.add('hidden');
     els.studioBackdrop.classList.remove('camera-on');
@@ -242,9 +292,16 @@ function updateHudForMode(mode) {
     els.cardScanOverlay.classList.add('hidden');
   }
 
-  els.gestureTip.textContent = isLive
-    ? '自动识别平面放置 · 单指微调位置 · 双指缩放/旋转 · 点右上角可重扫平面'
-    : '将镜头对准 AR 追踪卡片，可点击上方切换「桌面平放 / 电脑竖屏」';
+  if (isHolo) {
+    els.gestureTip.textContent =
+      '点右下角「传视频」导入任意真人/AI跳舞视频 · 支持绿幕/黑底/透明通道/AI自动抠人像';
+  } else if (isLive) {
+    els.gestureTip.textContent =
+      '自动识别平面放置 · 单指微调位置 · 双指缩放/旋转 · 点右上角可重扫平面';
+  } else {
+    els.gestureTip.textContent =
+      '将镜头对准 AR 追踪卡片，可点击上方切换「桌面平放 / 电脑竖屏」';
+  }
 }
 
 async function switchMode(nextMode) {
@@ -256,7 +313,21 @@ async function switchMode(nextMode) {
   updateHudForMode(nextMode);
 
   try {
-    if (prevMode === 'live') {
+    const prevIsLiveStack = isLiveEngineMode(prevMode);
+    const nextIsLiveStack = isLiveEngineMode(nextMode);
+
+    // Fast zero-flicker subject switch between 3D Dancer and Hologram Video without restarting camera!
+    if (prevIsLiveStack && nextIsLiveStack) {
+      await liveEngine.setSubjectType(nextMode === 'holo' ? 'holoVideo' : 'mesh3d');
+      syncHoloTuneSliders();
+      if (nextMode === 'holo') {
+        showToast('已进入全息真人 AR · 可点击「传视频」导入任意真人/AI舞蹈视频', 2800);
+      }
+      return;
+    }
+
+    // 1. Cleanly tear down previous engine & release camera
+    if (prevIsLiveStack) {
       liveEngine.deactivate();
       els.btnGyro.classList.remove('active');
     } else if (prevMode === 'card') {
@@ -265,10 +336,13 @@ async function switchMode(nextMode) {
       nativeEngine.deactivate();
     }
 
-    if (nextMode === 'live') {
+    // 2. Activate new engine
+    if (nextIsLiveStack) {
       liveEngine.setPaused(state.paused);
       liveEngine.setSpeed(state.speeds[state.speedIdx]);
       liveEngine.setFxEnabled(state.fxEnabled);
+      await liveEngine.setSubjectType(nextMode === 'holo' ? 'holoVideo' : 'mesh3d');
+      syncHoloTuneSliders();
       await liveEngine.activate({ autoCamera: true, autoScanPlane: true });
     } else if (nextMode === 'card') {
       cardEngine.setPaused(state.paused);
@@ -283,6 +357,9 @@ async function switchMode(nextMode) {
         nativeEngine.setAnimationName(clips[state.activeDanceIdx].name);
       }
     }
+  } catch (err) {
+    console.error('[Mode Switch] Error:', err);
+    showToast('模式切换失败，请重试', 2600);
   } finally {
     state.switching = false;
   }
@@ -295,9 +372,60 @@ function bindEvents() {
     });
   });
 
+  // Hologram keying mode chips (green / blue / black / alphaSplit / ai)
+  els.holoChips.forEach((chip) => {
+    chip.addEventListener('click', async () => {
+      const keyMode = chip.dataset.keyMode;
+      els.holoChips.forEach((c) => c.classList.toggle('active', c === chip));
+      const ok = await liveEngine.holoVideo.setKeyMode(keyMode);
+      syncHoloTuneSliders();
+      if (ok) {
+        showToast(`抠像模式：${KEY_MODE_LABELS[keyMode]}`, 2400);
+      }
+    });
+  });
+
+  // Fine-tune drawer toggle & sliders
+  els.btnToggleTune.addEventListener('click', () => {
+    syncHoloTuneSliders();
+    els.holoTunePanel.classList.toggle('hidden');
+  });
+  els.btnCloseTune.addEventListener('click', () => {
+    els.holoTunePanel.classList.add('hidden');
+  });
+
+  els.tuneSimilarity.addEventListener('input', (e) => {
+    liveEngine.holoVideo.setSimilarity(Number(e.target.value));
+  });
+  els.tuneSmoothness.addEventListener('input', (e) => {
+    liveEngine.holoVideo.setSmoothness(Number(e.target.value));
+  });
+  els.tuneSpill.addEventListener('input', (e) => {
+    liveEngine.holoVideo.setSpill(Number(e.target.value));
+  });
+  els.tuneBottomFade.addEventListener('input', (e) => {
+    liveEngine.holoVideo.setBottomFade(Number(e.target.value));
+  });
+
+  els.btnHoloStyle.addEventListener('click', () => {
+    state.holoStyleOn = !state.holoStyleOn;
+    liveEngine.holoVideo.setHoloStyle(state.holoStyleOn ? 0.88 : 0.0);
+    els.btnHoloStyle.classList.toggle('active', state.holoStyleOn);
+    els.btnHoloStyle.textContent = state.holoStyleOn ? '科幻全息：开' : '科幻全息：关';
+    showToast(state.holoStyleOn ? '已开启科幻全息投影风格 ✨' : '已切换为自然写实真人风格');
+  });
+
+  els.btnHoloSound.addEventListener('click', () => {
+    state.holoSoundOn = !state.holoSoundOn;
+    liveEngine.holoVideo.setMuted(!state.holoSoundOn);
+    els.btnHoloSound.classList.toggle('active', state.holoSoundOn);
+    els.btnHoloSound.textContent = state.holoSoundOn ? '原声：开启' : '原声：静音';
+    showToast(state.holoSoundOn ? '已开启上传视频原声 🔊' : '已静音视频原声');
+  });
+
   // Re-scan camera surface plane features & auto-place again
   els.btnRescan.addEventListener('click', () => {
-    if (state.mode !== 'live') return;
+    if (!isLiveEngineMode(state.mode)) return;
     if (!liveEngine.cameraActive) {
       liveEngine.startCamera({ autoScanPlane: true });
       return;
@@ -311,7 +439,7 @@ function bindEvents() {
   });
 
   els.btnFlipCam.addEventListener('click', async () => {
-    if (state.mode !== 'live') return;
+    if (!isLiveEngineMode(state.mode)) return;
     const facing = await liveEngine.flipCamera();
     showToast(facing === 'user' ? '已切换至前置自拍摄像头' : '已切换至后置摄像头并重新扫描平面');
   });
@@ -356,7 +484,7 @@ function bindEvents() {
     cardEngine.setSpeed(speed);
     audio.setTempoMultiplier(speed);
     els.iconSpeed.textContent = `${speed.toFixed(1)}x`;
-    showToast(`舞蹈速度：${speed.toFixed(1)}x`);
+    showToast(`播放速度：${speed.toFixed(1)}x`);
   });
 
   els.btnMusic.addEventListener('click', async () => {
@@ -411,11 +539,40 @@ function bindEvents() {
     if (e.target === els.helpModal) els.helpModal.classList.add('hidden');
   });
 
+  // Upload button adapts to active mode: Video in 'holo', 3D GLB model in 'live'/'card'
   els.btnUpload.addEventListener('click', () => {
-    els.modelFileInput.value = '';
-    els.modelFileInput.click();
+    if (state.mode === 'holo') {
+      els.videoFileInput.value = '';
+      els.videoFileInput.click();
+    } else {
+      els.modelFileInput.value = '';
+      els.modelFileInput.click();
+    }
   });
 
+  // Custom local real-person / AI dancing video upload!
+  els.videoFileInput.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    showToast(`正在载入视频：${file.name}...`, 2600);
+
+    if (state.customVideoUrl) {
+      URL.revokeObjectURL(state.customVideoUrl);
+    }
+    const videoObjUrl = URL.createObjectURL(file);
+    state.customVideoUrl = videoObjUrl;
+
+    try {
+      await liveEngine.loadHoloVideo(videoObjUrl, { isDefaultDemo: false });
+      syncHoloTuneSliders();
+      showToast('✓ 已加载您的跳舞视频！若非绿幕请点击「🧠 AI抠任意视频」', 3600);
+    } catch (err) {
+      console.error('Failed to load custom video:', err);
+      showToast(err?.message || '视频加载失败，请确认格式为 MP4/MOV/WebM', 3500);
+    }
+  });
+
+  // Custom .glb / .gltf upload
   els.modelFileInput.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -459,7 +616,6 @@ async function bootstrap() {
   }
 
   els.loadingSplash.classList.add('hidden');
-  // Default launch: automatically open camera -> scan plane features -> auto-place realistic dancer!
   await liveEngine.activate({ autoCamera: true, autoScanPlane: true });
 }
 

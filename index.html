@@ -32,9 +32,10 @@
     <!-- Top Glass Navigation Bar -->
     <header class="top-hud">
       <div class="mode-switcher" role="tablist" aria-label="AR 模式切换">
-        <button class="mode-tab active" data-mode="live" role="tab" aria-selected="true">实景平面AR</button>
+        <button class="mode-tab active" data-mode="live" role="tab" aria-selected="true">3D热舞</button>
+        <button class="mode-tab" data-mode="holo" role="tab" aria-selected="false">全息真人</button>
         <button class="mode-tab" data-mode="card" role="tab" aria-selected="false">卡片追踪</button>
-        <button class="mode-tab" data-mode="native" role="tab" aria-selected="false">系统空间AR</button>
+        <button class="mode-tab" data-mode="native" role="tab" aria-selected="false">空间AR</button>
       </div>
 
       <div class="top-actions">
@@ -110,7 +111,47 @@
 
     <!-- Bottom AR Controls HUD -->
     <footer id="bottom-hud" class="bottom-hud">
-      <!-- Dance Choreography Selector Pills -->
+      <!-- Fine-tune Popover Drawer for Hologram Real-Person Video Mode -->
+      <div id="holo-tune-panel" class="holo-tune-panel hidden">
+        <div class="tune-head">
+          <span>全息抠像与光效微调</span>
+          <div class="tune-quick-btns">
+            <button id="btn-holo-style" class="tune-pill-btn">科幻全息：关</button>
+            <button id="btn-holo-sound" class="tune-pill-btn">原声：静音</button>
+            <button id="btn-close-tune" class="tune-close-btn" aria-label="关闭">✕</button>
+          </div>
+        </div>
+        <div class="tune-grid">
+          <label class="tune-item">
+            <span>抠像容差</span>
+            <input id="tune-similarity" type="range" min="0.06" max="0.75" step="0.01" value="0.36" />
+          </label>
+          <label class="tune-item">
+            <span>边缘柔化</span>
+            <input id="tune-smoothness" type="range" min="0.01" max="0.32" step="0.01" value="0.11" />
+          </label>
+          <label class="tune-item">
+            <span>去除溢色</span>
+            <input id="tune-spill" type="range" min="0" max="1" step="0.02" value="0.72" />
+          </label>
+          <label class="tune-item">
+            <span>底部柔化</span>
+            <input id="tune-bottomfade" type="range" min="0" max="0.3" step="0.01" value="0.16" />
+          </label>
+        </div>
+      </div>
+
+      <!-- Hologram Video Keying Mode Bar (visible only in Mode 'holo') -->
+      <div id="holo-bar" class="holo-bar hidden">
+        <button class="holo-chip active" data-key-mode="green">绿幕</button>
+        <button class="holo-chip" data-key-mode="blue">蓝幕</button>
+        <button class="holo-chip" data-key-mode="black">黑底</button>
+        <button class="holo-chip" data-key-mode="alphaSplit">透明</button>
+        <button class="holo-chip ai-chip" data-key-mode="ai">🧠AI抠像</button>
+        <button id="btn-toggle-tune" class="holo-chip tune-toggle-chip">🎛微调</button>
+      </div>
+
+      <!-- Dance Choreography Selector Pills (visible in 3D modes) -->
       <div id="dance-bar" class="dance-bar">
         <button class="dance-chip active" data-dance-index="0">💃 桑巴热舞</button>
         <button class="dance-chip" data-dance-index="1">🔥 潮流街舞</button>
@@ -154,9 +195,9 @@
           <span class="dock-label">体感</span>
         </button>
 
-        <button id="btn-upload" class="dock-btn" title="替换自定义 3D 模型 (.glb)">
-          <span class="dock-icon">📂</span>
-          <span class="dock-label">换模型</span>
+        <button id="btn-upload" class="dock-btn" title="替换自定义 3D 模型 (.glb) 或全息真人视频 (.mp4)">
+          <span class="dock-icon" id="icon-upload">📂</span>
+          <span class="dock-label" id="label-upload">换模型</span>
         </button>
       </div>
 
@@ -165,8 +206,9 @@
       </div>
     </footer>
 
-    <!-- Hidden file input for replacing custom .glb/.gltf 3D models -->
+    <!-- Hidden file inputs for custom .glb/.gltf 3D models and custom real-person/AI dancing videos -->
     <input id="model-file-input" type="file" accept=".glb,.gltf" hidden />
+    <input id="video-file-input" type="file" accept="video/mp4,video/quicktime,video/webm,video/*" hidden />
 
     <!-- Initial Model Loading Splash -->
     <div id="loading-splash" class="loading-splash">
@@ -209,6 +251,7 @@
           <ul class="help-list">
             <li><strong>实景平面 AR（默认，仿 AR Code 低功耗 SLAM）</strong>：打开后自动启动相机实时提取桌面/地面角点特征与光流平面，识别完成后<strong>自动放置真人 3D 全身舞者</strong>并持续进行视觉锚定；点击右上角扫描图标可随时重新扫描新平面。</li>
             <li><strong>3 套全身真人舞蹈切换</strong>：支持在「桑巴热舞 / 潮流街舞 / 律动魅舞」之间平滑过渡切换，并可一键开启节拍音乐与 AR 实景合影。</li>
+            <li><strong>全息真人（WebGL 透明视频 / AI 抠人像）</strong>：支持内置真人绿幕热舞示范，或点右下角「传视频」导入手机相册中<strong>任意真人实拍 / AI 生成的跳舞视频（可灵/即梦/Runway 等）</strong>——支持绿幕、蓝幕、黑底、左右透明通道 MP4 与 <strong>端侧 AI 实时抠像（无需绿幕）</strong>，实时变为实景 AR 立体全息舞者！</li>
             <li><strong>卡片追踪（MindAR 6DoF）</strong>：对准下方 AR 追踪卡片，真人舞者将实时锁定站在卡片上跳舞。</li>
             <li><strong>系统空间 AR（ARKit / ARCore）</strong>：在 iOS Safari 或支持 ARCore 的安卓浏览器中启动原生系统空间锚定，可 360° 绕行观看。</li>
           </ul>

@@ -205,11 +205,11 @@ body {
   left: 0;
   right: 0;
   z-index: 20;
-  padding: calc(12px + env(safe-area-inset-top)) 14px 10px;
+  padding: calc(10px + env(safe-area-inset-top)) 10px 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px;
   pointer-events: none;
 }
 
@@ -220,13 +220,14 @@ body {
 
 .mode-switcher {
   display: inline-flex;
-  padding: 4px;
+  padding: 3px;
   border-radius: 999px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  min-width: 0;
 }
 
 .mode-tab {
@@ -234,9 +235,9 @@ body {
   border: none;
   background: transparent;
   color: rgba(255, 255, 255, 0.78);
-  padding: 6px 10px;
+  padding: 6px 8px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.2s ease;
@@ -251,12 +252,13 @@ body {
 
 .top-actions {
   display: flex;
-  gap: 6px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .icon-pill {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   border: 1px solid var(--glass-border);
   background: var(--glass-bg);
@@ -374,6 +376,142 @@ body {
   font-size: 11px;
   text-align: center;
   line-height: 1.4;
+}
+
+/* Hologram Real-Person Video Keying Bar & Fine-Tune Drawer */
+.holo-bar {
+  pointer-events: auto;
+  display: flex;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px 5px;
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.holo-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.holo-bar.hidden {
+  display: none;
+}
+
+.holo-chip {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
+  padding: 5px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.holo-chip.active {
+  background: linear-gradient(135deg, rgba(56, 232, 255, 0.85), rgba(139, 92, 246, 0.9));
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(56, 232, 255, 0.35);
+}
+
+.holo-chip.ai-chip.active {
+  background: linear-gradient(135deg, var(--pink), #7c3aed);
+}
+
+.holo-chip.tune-toggle-chip {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--gold);
+}
+
+.holo-tune-panel {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 440px;
+  padding: 10px 12px;
+  border-radius: 18px;
+  background: rgba(12, 9, 30, 0.84);
+  border: 1px solid rgba(56, 232, 255, 0.34);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.holo-tune-panel.hidden {
+  display: none;
+}
+
+.tune-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.tune-quick-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tune-pill-btn {
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tune-pill-btn.active {
+  background: rgba(56, 232, 255, 0.28);
+  border-color: var(--cyan);
+  color: #ffffff;
+}
+
+.tune-close-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tune-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+}
+
+.tune-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-sub);
+}
+
+.tune-item input[type="range"] {
+  width: 100%;
+  accent-color: var(--cyan);
+  height: 4px;
 }
 
 /* Dance Choreography Selector Bar */

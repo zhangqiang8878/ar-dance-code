@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { loadDancerModel, createStageFX } from './dancerLoader.js';
 import { VisualPlaneScanner } from './planeScanner.js';
+import { HoloVideoSubject } from './holoVideoSubject.js';
+
+const DEFAULT_HOLO_VIDEO_URL = './videos/holo-dancer.mp4';
 
 export class LiveArEngine {
   constructor({
@@ -12,6 +15,7 @@ export class LiveArEngine {
     onCameraStateChange,
     onPlaneScanChange,
     onModelProgress,
+    onHoloStatus,
   }) {
     this.container = container;
     this.videoEl = videoEl;
@@ -19,6 +23,9 @@ export class LiveArEngine {
     this.onCameraStateChange = onCameraStateChange || (() => {});
     this.onPlaneScanChange = onPlaneScanChange || (() => {});
     this.onModelProgress = onModelProgress || (() => {});
+    this.onHoloStatus = onHoloStatus || (() => {});
+
+    this.subjectType = 'mesh3d'; // 'mesh3d' | 'holoVideo'
 
     this.facingMode = 'environment';
     this.stream = null;
@@ -128,17 +135,56 @@ export class LiveArEngine {
     this.anchorGroup.position.copy(this.dancerPos);
     this.scene.add(this.anchorGroup);
 
-    const shadowPlane = new THREE.Mesh(
+    this.shadowPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(5, 5),
       new THREE.ShadowMaterial({ opacity: 0.38 })
     );
-    shadowPlane.rotation.x = -Math.PI / 2;
-    shadowPlane.position.y = 0;
-    shadowPlane.receiveShadow = true;
-    this.anchorGroup.add(shadowPlane);
+    this.shadowPlane.rotation.x = -Math.PI / 2;
+    this.shadowPlane.position.y = 0;
+    this.shadowPlane.receiveShadow = true;
+    this.anchorGroup.add(this.shadowPlane);
 
     this.stageFX = createStageFX({ radius: 0.62 });
     this.anchorGroup.add(this.stageFX.group);
+
+    // WebGL Transparent Video Hologram Subject (Chroma-Key / Alpha-Split / On-Device AI Person Matte)
+    this.holoVideo = new HoloVideoSubject({
+      targetHeight: 1.66,
+      onStatus: this.onHoloStatus,
+    });
+    this.anchorGroup.add(this.holoVideo.group);
+  }
+
+  async setSubjectType(type) {
+    this.subjectType = type === 'holoVideo' ? 'holoVideo' : 'mesh3d';
+    const isHolo = this.subjectType === 'holoVideo';
+
+    if (this.dancer?.root) {
+      this.dancer.root.visible = !isHolo;
+    }
+    if (this.shadowPlane) {
+      this.shadowPlane.visible = !isHolo;
+    }
+
+    if (isHolo) {
+      if (!this.holoVideo.loaded) {
+        this.onHoloStatus('正在加载全息真人示范视频...');
+        await this.holoVideo.loadVideo(DEFAULT_HOLO_VIDEO_URL, { isDefaultDemo: true });
+      }
+      this.holoVideo.setPaused(this.isPaused);
+      this.holoVideo.setSpeed(this.speed);
+      this.holoVideo.setFxEnabled(this.fxEnabled);
+      this.holoVideo.setVisible(true);
+    } else {
+      this.holoVideo.setVisible(false);
+    }
+  }
+
+  async loadHoloVideo(url, { isDefaultDemo = false } = {}) {
+    await this.holoVideo.loadVideo(url, { isDefaultDemo });
+    if (this.subjectType === 'holoVideo') {
+      this.holoVideo.setVisible(true);
+    }
   }
 
   async loadModel(url) {
@@ -153,6 +199,7 @@ export class LiveArEngine {
     }
 
     this.dancer = loaded;
+    this.dancer.root.visible = this.subjectType === 'mesh3d';
     this.anchorGroup.add(this.dancer.root);
     return loaded;
   }
@@ -192,6 +239,7 @@ export class LiveArEngine {
     this.isActive = false;
     this._stopLoop();
     this.scanner.stop();
+    this.holoVideo.setVisible(false);
     this.stopCamera();
     this.disableGyro();
     this.renderer.domElement.style.display = 'none';
@@ -358,10 +406,12 @@ export class LiveArEngine {
 
   setPaused(paused) {
     this.isPaused = paused;
+    this.holoVideo.setPaused(paused);
   }
 
   setSpeed(speed) {
     this.speed = speed;
+    this.holoVideo.setSpeed(speed);
   }
 
   setFxEnabled(enabled) {
@@ -369,6 +419,7 @@ export class LiveArEngine {
     if (this.stageFX) {
       this.stageFX.group.visible = enabled;
     }
+    this.holoVideo.setFxEnabled(enabled);
   }
 
   setRotationDegrees(deg) {
@@ -589,8 +640,14 @@ export class LiveArEngine {
       // Gently relax accumulated optical-flow drift so dancer never wanders out of frame
       this.visualAnchorOffset.multiplyScalar(Math.pow(0.92, dt * 10));
 
-      if (this.dancer?.mixer && !this.isPaused && this.anchorGroup.visible) {
-        this.dancer.mixer.update(dt * this.speed);
+      const pulse = this.audio ? this.audio.getBeatPulse() : 0;
+
+      if (this.subjectType === 'mesh3d') {
+        if (this.dancer?.mixer && !this.isPaused && this.anchorGroup.visible) {
+          this.dancer.mixer.update(dt * this.speed);
+        }
+      } else if (this.anchorGroup.visible) {
+        this.holoVideo.update(dt, pulse);
       }
 
       // Smooth elastic pop-in right after automatic plane lock
@@ -624,7 +681,6 @@ export class LiveArEngine {
       this.camera.lookAt(0, 0.08, 0);
 
       if (this.stageFX) {
-        const pulse = this.audio ? this.audio.getBeatPulse() : 0;
         this.stageFX.update(dt, pulse);
       }
 

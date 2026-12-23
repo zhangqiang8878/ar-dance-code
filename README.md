@@ -25,10 +25,15 @@
      - **💃 桑巴热舞**（`SambaDance`）
      - **🔥 潮流街舞**（`WaveHipHop`）
      - **✨ 律动魅舞**（`SnakeHipHop`）
-3. **三模式全兼容 AR 体验**
-   - **实景平面 AR（默认）**：自动平面特征扫描 + 视觉锚定 + 真实地面阴影 + 全息舞台光效 + 陀螺仪体感 + 节拍伴奏 + AR 实景合影拍照。
+3. **四模式全兼容 AR 体验**
+   - **3D 热舞（默认）**：自动平面特征扫描 + 写实真人全身 3D 美女（3 套全身舞蹈）+ 真实地面阴影 + 视觉光流锚定 + 陀螺仪体感 + 节拍伴奏 + AR 实景合影拍照。
+   - **全息真人（WebGL Alpha / Chroma-Key / AI 抠人像）**：
+     - 内置真实绿幕真人热舞示范（`public/videos/holo-dancer.mp4`），打开即看；
+     - 点击右下角「传视频」可从手机相册导入**任意真人实拍或 AI 生成的跳舞视频（可灵 / 即梦 / Runway / Sora 等）**；
+     - 支持 5 种 GPU 实时抠像/透明通道方案：**绿幕（YCbCr + 去溢色）**、**蓝幕**、**黑底发光去黑**、**左右透明通道 MP4（Alpha Split）** 与 **端侧 AI 智能人像抠图（MediaPipe Selfie Segmenter，无需绿幕，任意普通背景视频实时抠人）**；
+     - 支持「写实真人 / 科幻全息投影光效」切换、视频原声开关以及容差/柔化/溢色/底部柔化实时微调。
    - **卡片追踪（MindAR 6DoF）**：对准 `output/ar-card-printable.png`，真人舞者直接锚定站在卡片上热舞，支持「桌面平放 / 电脑竖屏」切换。
-   - **系统空间 AR（ARKit / ARCore）**：集成 `<model-viewer>`，支持 iOS AR Quick Look 与 Android WebXR / Scene Viewer 原生系统空间锚定。
+   - **空间 AR（ARKit / ARCore）**：集成 `<model-viewer>`，支持 iOS AR Quick Look 与 Android WebXR / Scene Viewer 原生系统空间锚定。
 4. **自定义模型替换**：支持在手机页面点击「换模型」加载本地 `.glb` / `.gltf`，或替换 `public/models/dancer.glb` 后重新部署。
 
 ## 自定义域名重新生成 AR 码
@@ -43,4 +48,5 @@ npm run build
 
 - 3D 真人女性模型：基于 [met4citizen/TalkingHead](https://github.com/met4citizen/TalkingHead)（MIT License）中的 Avaturn 写实女性模型优化并烘焙自然微笑
 - 全身舞蹈骨骼动画：通过世界空间绑定姿态重定向（World-Space Bind-Pose Retargeting）烘焙自开源 Mixamo 舞蹈动作（Three.js `Michelle.glb` `SambaDance`、Cocos 测试项目 `Wave Hip Hop Dance` 与 `Snake Hip Hop Dance`）
-- 渲染与 AR 引擎：Three.js、MindAR、Google `<model-viewer>`
+- 渲染与 AR 引擎：Three.js、MindAR、Google `<model-viewer>`、MediaPipe Tasks Vision（`selfie_segmenter.tflite` 端侧人像分割）
+- 全息真人示范视频：Mixkit Free Stock Video License 绿幕真人舞蹈素材（已优化裁剪编码为移动端 H.264 MP4）

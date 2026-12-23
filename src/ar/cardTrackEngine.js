@@ -107,6 +107,11 @@ export class CardTrackEngine {
     }
   }
 
+  switchDance(index) {
+    if (!this.dancer) return -1;
+    return this.dancer.switchDance(index);
+  }
+
   async _loadDancer(url) {
     const loaded = await loadDancerModel(url, { targetHeight: 1.18 });
     if (this.dancer) {

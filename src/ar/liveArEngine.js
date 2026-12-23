@@ -1,13 +1,23 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { loadDancerModel, createStageFX } from './dancerLoader.js';
+import { VisualPlaneScanner } from './planeScanner.js';
 
 export class LiveArEngine {
-  constructor({ container, videoEl, audio, onCameraStateChange, onModelProgress }) {
+  constructor({
+    container,
+    videoEl,
+    scannerCanvas,
+    audio,
+    onCameraStateChange,
+    onPlaneScanChange,
+    onModelProgress,
+  }) {
     this.container = container;
     this.videoEl = videoEl;
     this.audio = audio;
     this.onCameraStateChange = onCameraStateChange || (() => {});
+    this.onPlaneScanChange = onPlaneScanChange || (() => {});
     this.onModelProgress = onModelProgress || (() => {});
 
     this.facingMode = 'environment';
@@ -19,19 +29,26 @@ export class LiveArEngine {
     this.speed = 1.0;
     this.fxEnabled = true;
 
+    // Automatic plane scanning & placement state: 'idle' | 'scanning' | 'placed'
+    this.placementState = 'idle';
+    this.spawnProgress = 1.0;
+    this.visualAnchorOffset = new THREE.Vector2(0, 0);
+
     // Smooth transform targets for dancer placement in real-world view
-    this.dancerPos = new THREE.Vector3(0, -0.68, 0);
-    this.targetPos = new THREE.Vector3(0, -0.68, 0);
+    this.dancerPos = new THREE.Vector3(0, -0.78, 0);
+    this.targetPos = new THREE.Vector3(0, -0.78, 0);
     this.currentScale = 1.0;
     this.targetScale = 1.0;
     this.currentRotY = 0;
     this.targetRotY = 0;
 
-    // Gyroscope parallax state
+    // Gyroscope parallax state (auto-enabled subtly on compatible devices or toggled)
     this.gyroEnabled = false;
     this.gyroBase = null;
     this.gyroOffset = { x: 0, y: 0 };
     this._onDeviceOrientation = this._handleDeviceOrientation.bind(this);
+
+    this.scanner = new VisualPlaneScanner({ overlayCanvas: scannerCanvas });
 
     this.dancer = null;
     this.stageFX = null;
@@ -50,8 +67,8 @@ export class LiveArEngine {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     this.camera = new THREE.PerspectiveCamera(46, w / h, 0.1, 40);
-    this.camera.position.set(0, 0.18, 3.35);
-    this.camera.lookAt(0, 0.08, 0);
+    this.camera.position.set(0, 0.18, 3.65);
+    this.camera.lookAt(0, 0.06, 0);
 
     this.renderer = new THREE.WebGLRenderer({
       alpha: true,
@@ -63,24 +80,25 @@ export class LiveArEngine {
     this.renderer.setSize(w, h);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.className = 'ar-webgl-canvas';
     this.container.appendChild(this.renderer.domElement);
 
-    // Natural studio IBL so skin, hair & outfit look bright and realistic
+    this.scanner.resize(w, h);
+
+    // Warm studio IBL for natural skin, hair, eye catchlights & clothing
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environment = envTex;
     pmrem.dispose();
 
-    // Lighting rig: warm key + soft sky fill + neon rim separation
-    const hemi = new THREE.HemisphereLight(0xfff4f8, 0x2b244d, 1.05);
+    const hemi = new THREE.HemisphereLight(0xfff6fa, 0x2e254c, 1.15);
     this.scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff6eb, 1.85);
-    keyLight.position.set(2.2, 4.4, 2.8);
+    const keyLight = new THREE.DirectionalLight(0xfff5ea, 1.9);
+    keyLight.position.set(2.2, 4.5, 3.0);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 0.5;
@@ -93,12 +111,16 @@ export class LiveArEngine {
     keyLight.shadow.bias = -0.0005;
     this.scene.add(keyLight);
 
-    const rimCyan = new THREE.DirectionalLight(0x38e8ff, 0.72);
-    rimCyan.position.set(-2.6, 2.0, -2.0);
+    const fillFront = new THREE.DirectionalLight(0xfde8ff, 0.52);
+    fillFront.position.set(-1.8, 1.6, 2.4);
+    this.scene.add(fillFront);
+
+    const rimCyan = new THREE.DirectionalLight(0x38e8ff, 0.65);
+    rimCyan.position.set(-2.6, 2.0, -2.2);
     this.scene.add(rimCyan);
 
-    const rimPink = new THREE.DirectionalLight(0xff4fd8, 0.65);
-    rimPink.position.set(2.4, 1.4, -2.2);
+    const rimPink = new THREE.DirectionalLight(0xff4fd8, 0.55);
+    rimPink.position.set(2.4, 1.5, -2.2);
     this.scene.add(rimPink);
 
     // Anchor group holds dancer, real shadow catcher, and glowing AR stage ring
@@ -106,24 +128,22 @@ export class LiveArEngine {
     this.anchorGroup.position.copy(this.dancerPos);
     this.scene.add(this.anchorGroup);
 
-    // Transparent shadow catcher so dancer casts soft grounded shadow onto real camera feed
     const shadowPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(5, 5),
-      new THREE.ShadowMaterial({ opacity: 0.36 })
+      new THREE.ShadowMaterial({ opacity: 0.38 })
     );
     shadowPlane.rotation.x = -Math.PI / 2;
     shadowPlane.position.y = 0;
     shadowPlane.receiveShadow = true;
     this.anchorGroup.add(shadowPlane);
 
-    // Holographic AR stage ring FX
     this.stageFX = createStageFX({ radius: 0.62 });
     this.anchorGroup.add(this.stageFX.group);
   }
 
   async loadModel(url) {
     const loaded = await loadDancerModel(url, {
-      targetHeight: 1.65,
+      targetHeight: 1.68,
       onProgress: this.onModelProgress,
     });
 
@@ -137,7 +157,20 @@ export class LiveArEngine {
     return loaded;
   }
 
-  async activate({ autoCamera = true } = {}) {
+  getDanceClips() {
+    return this.dancer?.clips || [];
+  }
+
+  getActiveDanceIndex() {
+    return this.dancer ? this.dancer.getActiveIndex() : 0;
+  }
+
+  switchDance(index) {
+    if (!this.dancer) return -1;
+    return this.dancer.switchDance(index);
+  }
+
+  async activate({ autoCamera = true, autoScanPlane = true } = {}) {
     this.isActive = true;
     this.renderer.domElement.style.display = 'block';
     this.resize();
@@ -145,19 +178,90 @@ export class LiveArEngine {
     this._startLoop();
 
     if (autoCamera) {
-      await this.startCamera();
+      const ok = await this.startCamera({ autoScanPlane });
+      if (!ok) {
+        // Fallback: show dancer immediately on studio stage when no camera is available
+        this._showImmediatelyWithoutScan();
+      }
+    } else {
+      this._showImmediatelyWithoutScan();
     }
   }
 
   deactivate() {
     this.isActive = false;
     this._stopLoop();
+    this.scanner.stop();
     this.stopCamera();
     this.disableGyro();
     this.renderer.domElement.style.display = 'none';
   }
 
-  async startCamera() {
+  _showImmediatelyWithoutScan() {
+    this.scanner.stop();
+    this.placementState = 'placed';
+    this.spawnProgress = 1;
+    this.anchorGroup.visible = true;
+    this.onPlaneScanChange({ state: 'idle', progress: 1, featureCount: 0 });
+  }
+
+  /**
+   * Begins automatic camera surface feature scanning and hides the dancer until
+   * a horizontal plane is detected and auto-locked.
+   */
+  startAutoPlaneScan() {
+    if (!this.cameraActive) {
+      this._showImmediatelyWithoutScan();
+      return;
+    }
+    this.placementState = 'scanning';
+    this.spawnProgress = 0;
+    this.visualAnchorOffset.set(0, 0);
+    this.anchorGroup.visible = false;
+    this.scanner.startScan();
+    this.onPlaneScanChange({ state: 'scanning', progress: 0, featureCount: 0 });
+  }
+
+  /**
+   * Immediately locks and places the dancer onto the current scanned surface centroid.
+   */
+  _autoPlaceOnPlane(centroid, featureCount) {
+    // Convert normalized screen centroid [0..1] to 3D plane placement coordinates
+    const ndcX = (centroid.x - 0.5) * 2;
+    const ndcY = -(centroid.y - 0.5) * 2;
+
+    // Project onto z = 0 plane at camera distance 3.35
+    const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
+    const halfH = Math.tan(vFovRad / 2) * this.camera.position.z;
+    const halfW = halfH * this.camera.aspect;
+
+    const placeX = THREE.MathUtils.clamp(ndcX * halfW * 0.52, -0.48, 0.48);
+    const placeY = THREE.MathUtils.clamp(ndcY * halfH * 0.65 - 0.34, -0.96, -0.70);
+
+    this.targetPos.set(placeX, placeY, 0);
+    this.dancerPos.copy(this.targetPos);
+    this.targetScale = 1.0;
+    this.currentScale = 0.05;
+    this.targetRotY = 0;
+    this.currentRotY = 0;
+    this.visualAnchorOffset.set(0, 0);
+
+    this.placementState = 'placed';
+    this.spawnProgress = 0.02;
+    this.anchorGroup.visible = true;
+
+    try {
+      navigator.vibrate?.(35);
+    } catch {}
+
+    this.onPlaneScanChange({
+      state: 'locked',
+      progress: 1,
+      featureCount,
+    });
+  }
+
+  async startCamera({ autoScanPlane = true } = {}) {
     this.stopCamera();
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -166,7 +270,7 @@ export class LiveArEngine {
       return false;
     }
 
-    this.onCameraStateChange('requesting', '正在请求手机实景相机权限...');
+    this.onCameraStateChange('requesting', '正在开启手机实景相机并自动扫描平面特征...');
 
     const tryConstraints = [
       {
@@ -205,8 +309,8 @@ export class LiveArEngine {
       this.cameraActive = false;
       const msg =
         lastError?.name === 'NotAllowedError' || lastError?.name === 'PermissionDeniedError'
-          ? '未授予相机权限，请点击下方按钮重试或检查浏览器相机设置'
-          : '未检测到可用摄像头（您仍可在3D舞台模式观赏，或换用手机打开）';
+          ? '未授予相机权限，请点击上方按钮开启相机以扫描实景平面'
+          : '未检测到可用摄像头（已切换为 3D 舞台模式，请用手机扫码体验实景平面扫描）';
       this.onCameraStateChange('denied', msg);
       return false;
     }
@@ -218,16 +322,23 @@ export class LiveArEngine {
 
     try {
       await this.videoEl.play();
-    } catch {
-      // iOS/WeChat sometimes requires a tap to resume video playback
-    }
+    } catch {}
 
     this.cameraActive = true;
     this.onCameraStateChange('active', '');
+
+    // Automatically scan camera surface features & auto-place 3D dancer on default startup!
+    if (autoScanPlane) {
+      this.startAutoPlaneScan();
+    } else {
+      this._showImmediatelyWithoutScan();
+    }
+
     return true;
   }
 
   stopCamera() {
+    this.scanner.stop();
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());
       this.stream = null;
@@ -240,7 +351,7 @@ export class LiveArEngine {
   async flipCamera() {
     this.facingMode = this.facingMode === 'environment' ? 'user' : 'environment';
     if (this.isActive) {
-      await this.startCamera();
+      await this.startCamera({ autoScanPlane: this.facingMode === 'environment' });
     }
     return this.facingMode;
   }
@@ -265,7 +376,8 @@ export class LiveArEngine {
   }
 
   resetTransform() {
-    this.targetPos.set(0, -0.68, 0);
+    this.targetPos.set(0, -0.78, 0);
+    this.visualAnchorOffset.set(0, 0);
     this.targetScale = 1.0;
     this.targetRotY = 0;
     this.gyroBase = null;
@@ -318,7 +430,7 @@ export class LiveArEngine {
 
   _bindGestures() {
     const el = this.renderer.domElement;
-    let pointers = new Map();
+    const pointers = new Map();
     let lastSingle = null;
     let lastPinchDist = null;
     let lastPinchAngle = null;
@@ -329,6 +441,19 @@ export class LiveArEngine {
 
     el.addEventListener('pointerdown', (e) => {
       if (!this.isActive) return;
+
+      // Tap during plane scan lets the user manually confirm placement immediately at tapped point
+      if (this.placementState === 'scanning') {
+        const rect = el.getBoundingClientRect();
+        const nx = THREE.MathUtils.clamp((e.clientX - rect.left) / rect.width, 0.2, 0.8);
+        const ny = THREE.MathUtils.clamp((e.clientY - rect.top) / rect.height, 0.45, 0.82);
+        this.scanner.state = 'locked';
+        this.scanner.progress = 1;
+        this.scanner.lockFlash = 1;
+        this._autoPlaceOnPlane({ x: nx, y: ny }, this.scanner.features.length);
+        return;
+      }
+
       el.setPointerCapture?.(e.pointerId);
       isRightMouse = e.button === 2;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -348,7 +473,7 @@ export class LiveArEngine {
     });
 
     el.addEventListener('pointermove', (e) => {
-      if (!this.isActive || !pointers.has(e.pointerId)) return;
+      if (!this.isActive || this.placementState === 'scanning' || !pointers.has(e.pointerId)) return;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
       if (pointers.size === 1 && lastSingle) {
@@ -359,7 +484,6 @@ export class LiveArEngine {
         if (isRightMouse || e.shiftKey) {
           this.targetRotY += dx * 0.012;
         } else {
-          // Move dancer smoothly in camera plane
           const factor = 0.0042 / Math.max(0.55, Math.min(1.6, this.targetScale));
           this.targetPos.x = THREE.MathUtils.clamp(this.targetPos.x + dx * factor, -1.6, 1.6);
           this.targetPos.y = THREE.MathUtils.clamp(this.targetPos.y - dy * factor, -1.7, 0.55);
@@ -405,7 +529,7 @@ export class LiveArEngine {
     el.addEventListener(
       'wheel',
       (e) => {
-        if (!this.isActive) return;
+        if (!this.isActive || this.placementState === 'scanning') return;
         e.preventDefault();
         const delta = e.deltaY > 0 ? 0.92 : 1.08;
         this.targetScale = THREE.MathUtils.clamp(this.targetScale * delta, 0.35, 2.5);
@@ -420,6 +544,7 @@ export class LiveArEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.scanner.resize(w, h);
   }
 
   _startLoop() {
@@ -430,21 +555,68 @@ export class LiveArEngine {
 
       const dt = Math.min(this.clock.getDelta(), 0.05);
 
-      if (this.dancer?.mixer && !this.isPaused) {
+      // Run low-power visual plane-feature scanning & surface anchoring when camera is live
+      if (this.cameraActive) {
+        const scan = this.scanner.update(this.videoEl, {
+          mirrored: this.facingMode === 'user',
+        });
+
+        if (this.placementState === 'scanning') {
+          if (scan.justLocked) {
+            this._autoPlaceOnPlane(scan.planeCentroid, scan.featureCount);
+          } else {
+            this.onPlaneScanChange({
+              state: 'scanning',
+              progress: scan.progress,
+              featureCount: scan.featureCount,
+            });
+          }
+        } else if (this.placementState === 'placed' && (scan.flowDelta.dx || scan.flowDelta.dy)) {
+          // Gentle visual-inertial surface anchoring against background optical flow
+          this.visualAnchorOffset.x = THREE.MathUtils.clamp(
+            this.visualAnchorOffset.x + scan.flowDelta.dx * 1.45,
+            -0.55,
+            0.55
+          );
+          this.visualAnchorOffset.y = THREE.MathUtils.clamp(
+            this.visualAnchorOffset.y - scan.flowDelta.dy * 1.1,
+            -0.35,
+            0.35
+          );
+        }
+      }
+
+      // Gently relax accumulated optical-flow drift so dancer never wanders out of frame
+      this.visualAnchorOffset.multiplyScalar(Math.pow(0.92, dt * 10));
+
+      if (this.dancer?.mixer && !this.isPaused && this.anchorGroup.visible) {
         this.dancer.mixer.update(dt * this.speed);
       }
 
-      // Smooth damped transform updates
+      // Smooth elastic pop-in right after automatic plane lock
+      if (this.placementState === 'placed' && this.spawnProgress < 1) {
+        this.spawnProgress = Math.min(1, this.spawnProgress + dt * 2.8);
+      }
+      const easeOutBack = (x) => {
+        const c1 = 1.35;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      };
+      const spawnScale = this.spawnProgress >= 1 ? 1 : Math.max(0.02, easeOutBack(this.spawnProgress));
+
       const lerpFactor = Math.min(1, dt * 12);
       this.dancerPos.lerp(this.targetPos, lerpFactor);
       this.currentScale = THREE.MathUtils.lerp(this.currentScale, this.targetScale, lerpFactor);
       this.currentRotY = THREE.MathUtils.lerp(this.currentRotY, this.targetRotY, lerpFactor);
 
-      this.anchorGroup.position.copy(this.dancerPos);
-      this.anchorGroup.scale.setScalar(this.currentScale);
+      this.anchorGroup.position.set(
+        this.dancerPos.x + this.visualAnchorOffset.x,
+        this.dancerPos.y + this.visualAnchorOffset.y,
+        this.dancerPos.z
+      );
+      this.anchorGroup.scale.setScalar(this.currentScale * spawnScale);
       this.anchorGroup.rotation.y = this.currentRotY;
 
-      // Subtle gyroscope parallax
       const targetCamX = this.gyroEnabled ? Math.sin(this.gyroOffset.x) * 0.75 : 0;
       const targetCamY = 0.18 + (this.gyroEnabled ? this.gyroOffset.y * 0.45 : 0);
       this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, targetCamX, Math.min(1, dt * 7));
@@ -468,9 +640,6 @@ export class LiveArEngine {
     }
   }
 
-  /**
-   * Captures a high-res composite AR photo (live camera + 3D dancer overlay).
-   */
   capturePhoto() {
     this.renderer.render(this.scene, this.camera);
     const glCanvas = this.renderer.domElement;
@@ -483,7 +652,6 @@ export class LiveArEngine {
     const ctx = out.getContext('2d');
 
     if (this.cameraActive && this.videoEl.videoWidth > 0 && this.videoEl.videoHeight > 0) {
-      // Cover-crop camera video frame cleanly to match CSS object-fit: cover
       const vw = this.videoEl.videoWidth;
       const vh = this.videoEl.videoHeight;
       const videoRatio = vw / vh;
@@ -519,16 +687,15 @@ export class LiveArEngine {
 
     ctx.drawImage(glCanvas, 0, 0, outW, outH);
 
-    // Subtle stylish watermark
     const pad = Math.round(outW * 0.035);
     const fontSize = Math.max(18, Math.round(outW * 0.026));
     ctx.save();
     ctx.font = `600 ${fontSize}px "Microsoft YaHei", "PingFang SC", sans-serif`;
-    ctx.fillStyle = 'rgba(255,255,255,0.78)';
+    ctx.fillStyle = 'rgba(255,255,255,0.82)';
     ctx.shadowColor = 'rgba(0,0,0,0.65)';
     ctx.shadowBlur = 8;
     ctx.textAlign = 'right';
-    ctx.fillText('AR 实景三维热舞', outW - pad, outH - pad);
+    ctx.fillText('AR 实景三维真人热舞', outW - pad, outH - pad);
     ctx.restore();
 
     return out.toDataURL('image/png');

@@ -76,11 +76,21 @@ body {
   transform: scaleX(-1);
 }
 
+/* Real-time CV Plane Feature & Surface Grid Overlay */
+.plane-scanner-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+}
+
 /* Three.js WebGL AR canvas layer */
 .ar-layer {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 3;
   touch-action: none;
 }
 
@@ -93,7 +103,7 @@ body {
 
 /* Mode 2 MindAR Card Tracking layer */
 .card-ar-layer {
-  z-index: 3;
+  z-index: 4;
   overflow: hidden;
   pointer-events: none;
 }
@@ -121,7 +131,7 @@ body {
 .native-ar-layer {
   position: absolute;
   inset: 0;
-  z-index: 4;
+  z-index: 5;
   display: none;
   background: radial-gradient(circle at 50% 35%, #23114a, #09071a 72%);
 }
@@ -224,9 +234,9 @@ body {
   border: none;
   background: transparent;
   color: rgba(255, 255, 255, 0.78);
-  padding: 7px 14px;
+  padding: 6px 10px;
   border-radius: 999px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.2s ease;
@@ -241,12 +251,12 @@ body {
 
 .top-actions {
   display: flex;
-  gap: 8px;
+  gap: 6px;
 }
 
 .icon-pill {
-  width: 38px;
-  height: 38px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   border: 1px solid var(--glass-border);
   background: var(--glass-bg);
@@ -295,6 +305,113 @@ body {
 .status-toast.show {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
+}
+
+/* Auto Plane Feature Scanner HUD */
+.plane-scan-hud {
+  position: absolute;
+  top: calc(66px + env(safe-area-inset-top));
+  left: 16px;
+  right: 16px;
+  z-index: 22;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+}
+
+.plane-scan-hud.hidden {
+  display: none;
+}
+
+.plane-scan-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(9, 7, 26, 0.76);
+  border: 1px solid rgba(56, 232, 255, 0.55);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.radar-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 12px var(--cyan);
+  animation: pulseDot 1.1s infinite;
+}
+
+.plane-scan-bar-wrap {
+  width: min(74vw, 260px);
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.plane-scan-bar {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--pink), var(--gold), var(--cyan));
+  transition: width 0.12s linear;
+}
+
+.plane-scan-sub {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(9, 7, 26, 0.62);
+  color: #e2e8f0;
+  font-size: 11px;
+  text-align: center;
+  line-height: 1.4;
+}
+
+/* Dance Choreography Selector Bar */
+.dance-bar {
+  pointer-events: auto;
+  display: inline-flex;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.dance-bar.hidden {
+  display: none;
+}
+
+.dance-chip {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.8);
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.dance-chip.active {
+  background: linear-gradient(135deg, rgba(255, 79, 216, 0.88), rgba(56, 232, 255, 0.78));
+  color: #ffffff;
+  box-shadow: 0 3px 12px rgba(255, 79, 216, 0.35);
 }
 
 /* Camera CTA pill (compact top banner so it never blocks the 3D dancer) */

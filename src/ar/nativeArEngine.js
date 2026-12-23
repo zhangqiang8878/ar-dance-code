@@ -45,6 +45,18 @@ export class NativeArEngine {
     }
   }
 
+  setAnimationName(clipName) {
+    if (!this.viewerEl) return;
+    if (clipName) {
+      this.viewerEl.setAttribute('animation-name', clipName);
+    } else {
+      this.viewerEl.removeAttribute('animation-name');
+    }
+    try {
+      this.viewerEl.play?.();
+    } catch {}
+  }
+
   _syncModel() {
     if (!this.viewerEl) return;
     this.viewerEl.setAttribute('src', this.currentUrl);

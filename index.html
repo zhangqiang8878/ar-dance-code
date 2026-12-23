@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#09071a" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <title>AR 实景三维热舞 · 扫码即看 3D 美女跳舞</title>
+  <title>AR 实景三维真人热舞 · 扫码自动扫描平面即看</title>
 </head>
 <body>
   <div id="app" class="app-root">
@@ -16,6 +16,9 @@
 
     <!-- Live rear/front camera feed for Mode 1 -->
     <video id="live-camera-video" class="live-camera-video" autoplay muted playsinline webkit-playsinline></video>
+
+    <!-- Real-time CV Plane Feature Point & Surface Grid Overlay Canvas -->
+    <canvas id="plane-scanner-canvas" class="plane-scanner-canvas"></canvas>
 
     <!-- Mode 1: Three.js transparent Live AR canvas mount -->
     <div id="live-ar-layer" class="ar-layer"></div>
@@ -29,23 +32,31 @@
     <!-- Top Glass Navigation Bar -->
     <header class="top-hud">
       <div class="mode-switcher" role="tablist" aria-label="AR 模式切换">
-        <button class="mode-tab active" data-mode="live" role="tab" aria-selected="true">实景AR</button>
+        <button class="mode-tab active" data-mode="live" role="tab" aria-selected="true">实景平面AR</button>
         <button class="mode-tab" data-mode="card" role="tab" aria-selected="false">卡片追踪</button>
-        <button class="mode-tab" data-mode="native" role="tab" aria-selected="false">空间AR</button>
+        <button class="mode-tab" data-mode="native" role="tab" aria-selected="false">系统空间AR</button>
       </div>
 
       <div class="top-actions">
+        <button id="btn-rescan" class="icon-pill" title="重新扫描相机平面特征" aria-label="重新扫描平面">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 7V5a2 2 0 0 1 2-2h2"/>
+            <path d="M17 3h2a2 2 0 0 1 2 2v2"/>
+            <path d="M21 17v2a2 2 0 0 1-2 2h-2"/>
+            <path d="M7 21H5a2 2 0 0 1-2-2v-2"/>
+            <ellipse cx="12" cy="13" rx="6" ry="2.6"/>
+            <circle cx="12" cy="13" r="1"/>
+          </svg>
+        </button>
         <button id="btn-flip-cam" class="icon-pill" title="切换前后摄像头" aria-label="切换前后摄像头">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/>
             <path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/>
             <circle cx="12" cy="12" r="3"/>
-            <path d="m18 22-3-3 3-3"/>
-            <path d="m6 2 3 3-3 3"/>
           </svg>
         </button>
         <button id="btn-help" class="icon-pill" title="使用帮助与 AR 追踪卡片" aria-label="使用帮助">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="3" width="7" height="7" rx="1"/>
             <rect x="14" y="3" width="7" height="7" rx="1"/>
             <rect x="3" y="14" width="7" height="7" rx="1"/>
@@ -58,13 +69,25 @@
     <!-- Status Toast -->
     <div id="status-toast" class="status-toast" aria-live="polite"></div>
 
-    <!-- Camera Start CTA (shown when camera isn't active in Live AR mode) -->
+    <!-- Auto Plane Feature Scanner HUD Banner (Mode 1 auto-scan on startup) -->
+    <div id="plane-scan-hud" class="plane-scan-hud hidden">
+      <div class="plane-scan-pill">
+        <span class="radar-dot"></span>
+        <span id="plane-scan-title">正在自动扫描平面特征点... 0%</span>
+      </div>
+      <div class="plane-scan-bar-wrap">
+        <div id="plane-scan-bar" class="plane-scan-bar" style="width: 4%"></div>
+      </div>
+      <div id="plane-scan-sub" class="plane-scan-sub">请将手机轻缓对准桌面或地面 · 识别后自动放置真人 3D 舞者（也可轻点画面立即放置）</div>
+    </div>
+
+    <!-- Camera Start CTA (shown only if camera failed / denied in Live AR mode) -->
     <div id="camera-cta-wrap" class="camera-cta-wrap hidden">
       <button id="btn-start-camera" class="camera-cta-btn">
         <span class="cam-dot"></span>
-        <span>开启手机实景相机</span>
+        <span>开启相机自动扫描平面</span>
       </button>
-      <p id="camera-cta-sub" class="camera-cta-sub">允许摄像头权限后，3D 美女将实时出现在您的真实画面中</p>
+      <p id="camera-cta-sub" class="camera-cta-sub">允许摄像头权限后，将自动扫描桌面/地面特征并放置 3D 真人舞者</p>
     </div>
 
     <!-- Card Tracking Scanning Reticle (shown in Mode 2 while scanning) -->
@@ -87,7 +110,14 @@
 
     <!-- Bottom AR Controls HUD -->
     <footer id="bottom-hud" class="bottom-hud">
-      <!-- Live AR gesture hint & 360 rotation bar -->
+      <!-- Dance Choreography Selector Pills -->
+      <div id="dance-bar" class="dance-bar">
+        <button class="dance-chip active" data-dance-index="0">💃 桑巴热舞</button>
+        <button class="dance-chip" data-dance-index="1">🔥 潮流街舞</button>
+        <button class="dance-chip" data-dance-index="2">✨ 律动魅舞</button>
+      </div>
+
+      <!-- Live AR 360 rotation bar -->
       <div id="live-slider-row" class="slider-row">
         <span class="slider-label">旋转 360°</span>
         <input id="rotate-slider" type="range" min="-180" max="180" value="0" step="1" aria-label="旋转角度" />
@@ -125,13 +155,13 @@
         </button>
 
         <button id="btn-upload" class="dock-btn" title="替换自定义 3D 模型 (.glb)">
-          <span class="dock-icon">💃</span>
+          <span class="dock-icon">📂</span>
           <span class="dock-label">换模型</span>
         </button>
       </div>
 
       <div id="gesture-tip" class="gesture-tip">
-        单指拖动摆放位置 · 双指缩放/旋转 · 双击画面复位
+        自动识别平面放置 · 单指微调位置 · 双指缩放/旋转 · 点右上角可重扫平面
       </div>
     </footer>
 
@@ -142,8 +172,8 @@
     <div id="loading-splash" class="loading-splash">
       <div class="loader-card">
         <div class="loader-ring"></div>
-        <h2>AR 实景三维热舞</h2>
-        <p id="loading-text">正在召唤 3D 舞者模型...</p>
+        <h2>AR 实景三维真人热舞</h2>
+        <p id="loading-text">正在加载 3D 真人舞者与 3 套全身舞蹈...</p>
         <div class="progress-track">
           <div id="loading-bar" class="progress-fill" style="width: 12%"></div>
         </div>
@@ -177,10 +207,10 @@
         </div>
         <div class="help-body">
           <ul class="help-list">
-            <li><strong>实景 AR（默认）</strong>：打开后置相机直接把 3D 美女放在桌面/手掌/房间中，单指拖动位置、双指缩放与旋转、点击中间快门拍 AR 合影。</li>
-            <li><strong>卡片追踪</strong>：切换至「卡片追踪」并将镜头对准下方 AR 追踪卡片（打印或在电脑屏幕打开均可），3D 美女将实时锁定站在卡片上跳舞！</li>
-            <li><strong>空间 AR</strong>：支持 iOS AR Quick Look 与 Android ARCore 地面平面识别，可在系统浏览器中 360° 走动环绕观看。</li>
-            <li><strong>自定义模型</strong>：点击右下角「换模型」可加载您本地的任意 <code>.glb</code> 骨骼动画模型。</li>
+            <li><strong>实景平面 AR（默认，仿 AR Code 低功耗 SLAM）</strong>：打开后自动启动相机实时提取桌面/地面角点特征与光流平面，识别完成后<strong>自动放置真人 3D 全身舞者</strong>并持续进行视觉锚定；点击右上角扫描图标可随时重新扫描新平面。</li>
+            <li><strong>3 套全身真人舞蹈切换</strong>：支持在「桑巴热舞 / 潮流街舞 / 律动魅舞」之间平滑过渡切换，并可一键开启节拍音乐与 AR 实景合影。</li>
+            <li><strong>卡片追踪（MindAR 6DoF）</strong>：对准下方 AR 追踪卡片，真人舞者将实时锁定站在卡片上跳舞。</li>
+            <li><strong>系统空间 AR（ARKit / ARCore）</strong>：在 iOS Safari 或支持 ARCore 的安卓浏览器中启动原生系统空间锚定，可 360° 绕行观看。</li>
           </ul>
           <div class="help-card-box">
             <img src="./ar-card-preview.png" alt="AR 追踪卡片预览" />

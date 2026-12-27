@@ -14,6 +14,7 @@ export default defineConfig({
       input: {
         main: path.resolve(__dirname, 'index.html'),
         simple: path.resolve(__dirname, 'simple.html'),
+        logo: path.resolve(__dirname, 'logo.html'),
       },
       output: {
         manualChunks: {

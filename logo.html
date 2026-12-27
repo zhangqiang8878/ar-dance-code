@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0d0e14" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <title>捷润 · 3D 立体 AR 徽标</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d0e14;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    #stage {
+      position: relative;
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 50% 34%, rgba(200, 18, 26, 0.16), transparent 52%),
+        radial-gradient(circle at 50% 50%, #1d2029 0%, #0d0e14 78%);
+    }
+    #cam {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+      pointer-events: none;
+    }
+    #cam.live { opacity: 1; }
+    #gl {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    .brand-pill {
+      position: absolute;
+      top: calc(14px + env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 12;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 16px;
+      border-radius: 999px;
+      background: rgba(15, 16, 22, 0.62);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    .brand-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #dc2626;
+      box-shadow: 0 0 10px #ef4444;
+    }
+    .bottom-bar {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: calc(18px + env(safe-area-inset-bottom));
+      z-index: 15;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .controls {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: rgba(15, 16, 22, 0.66);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+    }
+    .pill-btn {
+      border: none;
+      border-radius: 999px;
+      padding: 8px 14px;
+      background: rgba(255, 255, 255, 0.1);
+      color: #f8fafc;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .pill-btn.primary {
+      background: linear-gradient(135deg, #c8121a, #8f1018);
+      box-shadow: 0 4px 16px rgba(200, 18, 26, 0.42);
+    }
+    .pill-btn:active { transform: scale(0.95); }
+    .pill-btn.hidden { display: none; }
+    .tip {
+      font-size: 11px;
+      color: rgba(248, 250, 252, 0.72);
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+      text-align: center;
+    }
+    #spinner {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 40px;
+      height: 40px;
+      margin: -20px 0 0 -20px;
+      border-radius: 50%;
+      border: 3px solid rgba(255, 255, 255, 0.18);
+      border-top-color: #dc2626;
+      animation: spin 0.85s linear infinite;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+    #spinner.hide { opacity: 0; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .photo-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      background: rgba(6, 7, 12, 0.82);
+      backdrop-filter: blur(10px);
+    }
+    .photo-modal.hidden { display: none; }
+    .photo-card {
+      width: min(92vw, 420px);
+      padding: 16px;
+      border-radius: 22px;
+      background: #14161e;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      text-align: center;
+    }
+    .photo-card img {
+      max-width: 100%;
+      max-height: 60dvh;
+      border-radius: 14px;
+      display: block;
+      margin: 0 auto 12px;
+    }
+    .photo-actions { display: flex; gap: 10px; justify-content: center; }
+
+    /* Native Apple AR Quick Look hidden anchor */
+    #quicklook-link { display: none; }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <video id="cam" autoplay muted playsinline webkit-playsinline></video>
+    <div id="gl"></div>
+    <div id="spinner"></div>
+
+    <div class="brand-pill">
+      <span class="brand-dot"></span>
+      <span>捷润 · 3D AR 立体徽标</span>
+    </div>
+
+    <div class="bottom-bar">
+      <div class="controls">
+        <button id="btn-spin" class="pill-btn">⏸ 暂停</button>
+        <button id="btn-ar-space" class="pill-btn primary hidden">🚀 6DoF 空间放置</button>
+        <button id="btn-photo" class="pill-btn">📷 拍照</button>
+        <button id="btn-reset" class="pill-btn">↺ 复位</button>
+      </div>
+      <div id="tip" class="tip">单指旋转 · 双指缩放 · 双击画面回到眼前</div>
+    </div>
+
+    <!-- iOS Native ARKit Quick Look USDZ launcher -->
+    <a id="quicklook-link" rel="ar" href="./models/jierun-logo.usdz">
+      <img alt="捷润 3D AR 徽标" />
+    </a>
+
+    <!-- Photo Preview Modal -->
+    <div id="photo-modal" class="photo-modal hidden">
+      <div class="photo-card">
+        <img id="photo-img" alt="捷润 3D AR 合影" />
+        <div class="photo-actions">
+          <a id="btn-download" class="pill-btn primary" download="jierun-ar-logo.png">保存原图</a>
+          <button id="btn-close-photo" class="pill-btn">返回</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/logo.js"></script>
+</body>
+</html>

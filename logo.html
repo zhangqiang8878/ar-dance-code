@@ -39,37 +39,56 @@
       width: 100%;
       height: 100%;
       object-fit: cover;
+      z-index: 1;
       opacity: 0;
       transition: opacity 0.3s ease;
       pointer-events: none;
     }
     #cam.live { opacity: 1; }
+    #scan-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      pointer-events: none;
+    }
     #gl {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
+      z-index: 3;
       touch-action: none;
     }
-    .brand-pill {
+
+    /* Top bar */
+    .top-bar {
       position: absolute;
-      top: calc(14px + env(safe-area-inset-top));
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 12;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 16;
+      padding: calc(12px + env(safe-area-inset-top)) 14px 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+    .brand-pill, .top-actions { pointer-events: auto; }
+    .brand-pill {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      padding: 7px 16px;
+      padding: 7px 14px;
       border-radius: 999px;
-      background: rgba(15, 16, 22, 0.62);
+      background: rgba(15, 16, 22, 0.68);
       border: 1px solid rgba(255, 255, 255, 0.16);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
       font-size: 13px;
       font-weight: 700;
-      letter-spacing: 1px;
-      pointer-events: none;
+      letter-spacing: 0.6px;
       white-space: nowrap;
     }
     .brand-dot {
@@ -79,12 +98,165 @@
       background: #dc2626;
       box-shadow: 0 0 10px #ef4444;
     }
-    .bottom-bar {
+    .sensor-tag {
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(200, 18, 26, 0.24);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      color: #fecaca;
+      font-size: 10.5px;
+      font-weight: 700;
+    }
+    .top-actions { display: flex; gap: 6px; }
+    .icon-btn {
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(15, 16, 22, 0.68);
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      cursor: pointer;
+    }
+    .icon-btn:active { transform: scale(0.95); }
+    .icon-btn.hidden { display: none; }
+
+    /* Toast */
+    .toast {
       position: absolute;
+      top: calc(62px + env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px);
+      z-index: 24;
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: rgba(15, 16, 22, 0.86);
+      border: 1px solid rgba(239, 68, 68, 0.5);
+      color: #f8fafc;
+      font-size: 12.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      max-width: calc(100vw - 28px);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      opacity: 0;
+      pointer-events: none;
+      backdrop-filter: blur(12px);
+      transition: opacity 0.22s ease, transform 0.22s ease;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* Plane feature scanning HUD */
+    .scan-hud {
+      position: absolute;
+      top: calc(64px + env(safe-area-inset-top));
       left: 16px;
       right: 16px;
-      bottom: calc(18px + env(safe-area-inset-bottom));
-      z-index: 15;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+      pointer-events: none;
+    }
+    .scan-hud.hidden { display: none; }
+    .scan-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: rgba(15, 16, 22, 0.82);
+      border: 1px solid rgba(239, 68, 68, 0.58);
+      font-size: 13px;
+      font-weight: 700;
+      backdrop-filter: blur(14px);
+    }
+    .radar-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #ef4444;
+      box-shadow: 0 0 12px #ef4444;
+      animation: pulse 1.1s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.4); opacity: 0.5; }
+    }
+    .scan-track {
+      width: min(74vw, 250px);
+      height: 5px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.16);
+      overflow: hidden;
+    }
+    .scan-fill {
+      height: 100%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #94a3b8, #ef4444, #f87171);
+      transition: width 0.12s linear;
+    }
+    .scan-sub {
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(15, 16, 22, 0.68);
+      color: #cbd5e1;
+      font-size: 11px;
+      text-align: center;
+      line-height: 1.4;
+    }
+
+    /* Off-screen World-Space Directional Radar */
+    .offscreen-radar {
+      position: absolute;
+      top: 46%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 22;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px 9px 16px;
+      border-radius: 999px;
+      background: rgba(15, 16, 22, 0.86);
+      border: 1px solid rgba(239, 68, 68, 0.65);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 700;
+      white-space: nowrap;
+      backdrop-filter: blur(14px);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    }
+    .offscreen-radar.hidden { display: none; }
+    .offscreen-radar.dir-left { left: 14px; transform: translate(0, -50%); }
+    .offscreen-radar.dir-right { left: auto; right: 14px; transform: translate(0, -50%); }
+    .offscreen-radar.dir-up { top: calc(96px + env(safe-area-inset-top)); }
+    .offscreen-radar.dir-down { top: auto; bottom: calc(130px + env(safe-area-inset-bottom)); transform: translate(-50%, 0); }
+    .summon-btn {
+      border: none;
+      border-radius: 999px;
+      padding: 5px 11px;
+      background: linear-gradient(135deg, #c8121a, #991b1b);
+      color: #fff;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    /* Bottom controls */
+    .bottom-bar {
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: calc(16px + env(safe-area-inset-bottom));
+      z-index: 16;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -95,29 +267,32 @@
       pointer-events: auto;
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      padding: 6px 10px;
+      gap: 6px;
+      padding: 6px 8px;
       border-radius: 999px;
-      background: rgba(15, 16, 22, 0.66);
+      background: rgba(15, 16, 22, 0.7);
       border: 1px solid rgba(255, 255, 255, 0.16);
       backdrop-filter: blur(16px);
       -webkit-backdrop-filter: blur(16px);
       box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+      max-width: 100%;
+      overflow-x: auto;
     }
     .pill-btn {
       border: none;
       border-radius: 999px;
-      padding: 8px 14px;
+      padding: 8px 12px;
       background: rgba(255, 255, 255, 0.1);
       color: #f8fafc;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
       text-decoration: none;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       cursor: pointer;
       white-space: nowrap;
+      flex-shrink: 0;
     }
     .pill-btn.primary {
       background: linear-gradient(135deg, #c8121a, #8f1018);
@@ -127,10 +302,108 @@
     .pill-btn.hidden { display: none; }
     .tip {
       font-size: 11px;
-      color: rgba(248, 250, 252, 0.72);
-      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+      color: rgba(248, 250, 252, 0.76);
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
       text-align: center;
     }
+
+    /* Launch gate (iOS IMU permission / ARCore 6DoF WebXR) */
+    .launch-gate {
+      position: fixed;
+      inset: 0;
+      z-index: 35;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(10, 11, 16, 0.76);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+    .launch-gate.hidden { display: none; }
+    .launch-card {
+      width: min(90vw, 355px);
+      padding: 24px 22px;
+      border-radius: 26px;
+      background: rgba(20, 22, 30, 0.94);
+      border: 1px solid rgba(239, 68, 68, 0.36);
+      text-align: center;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .launch-badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(200, 18, 26, 0.2);
+      border: 1px solid rgba(239, 68, 68, 0.5);
+      color: #fca5a5;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      margin-bottom: 10px;
+    }
+    .launch-card h2 { margin: 0 0 8px; font-size: 20px; color: #fff; }
+    .launch-card p { margin: 0 0 18px; font-size: 13px; line-height: 1.6; color: #cbd5e1; }
+    .launch-primary {
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 14px;
+      border: none;
+      background: linear-gradient(135deg, #c8121a, #991b1b);
+      color: #fff;
+      font-size: 15px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 10px 26px rgba(200, 18, 26, 0.45);
+    }
+    .launch-secondary {
+      margin-top: 10px;
+      width: 100%;
+      padding: 10px 16px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(255, 255, 255, 0.08);
+      color: #e2e8f0;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .launch-secondary.hidden { display: none; }
+
+    /* WebXR 6DoF DOM overlay */
+    .xr-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: calc(14px + env(safe-area-inset-top)) 14px calc(18px + env(safe-area-inset-bottom));
+      pointer-events: none;
+    }
+    .xr-overlay.hidden { display: none; }
+    .xr-top, .xr-bottom { pointer-events: auto; display: flex; justify-content: space-between; align-items: center; }
+    .xr-bottom { justify-content: center; gap: 10px; }
+    .xr-status {
+      align-self: center;
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: rgba(15, 16, 22, 0.8);
+      border: 1px solid rgba(239, 68, 68, 0.5);
+      font-size: 13px;
+      backdrop-filter: blur(12px);
+    }
+    .xr-exit {
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(220, 38, 38, 0.85);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
     #spinner {
       position: absolute;
       left: 50%;
@@ -138,6 +411,7 @@
       width: 40px;
       height: 40px;
       margin: -20px 0 0 -20px;
+      z-index: 25;
       border-radius: 50%;
       border: 3px solid rgba(255, 255, 255, 0.18);
       border-top-color: #dc2626;
@@ -151,7 +425,7 @@
     .photo-modal {
       position: fixed;
       inset: 0;
-      z-index: 40;
+      z-index: 50;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -177,37 +451,83 @@
     }
     .photo-actions { display: flex; gap: 10px; justify-content: center; }
 
-    /* Native Apple AR Quick Look hidden anchor */
     #quicklook-link { display: none; }
   </style>
 </head>
 <body>
   <div id="stage">
     <video id="cam" autoplay muted playsinline webkit-playsinline></video>
+    <canvas id="scan-canvas"></canvas>
     <div id="gl"></div>
     <div id="spinner"></div>
 
-    <div class="brand-pill">
-      <span class="brand-dot"></span>
-      <span>捷润 · 3D AR 立体徽标</span>
+    <header class="top-bar">
+      <div class="brand-pill">
+        <span class="brand-dot"></span>
+        <span>捷润 · 3D AR 徽标</span>
+        <span id="sensor-tag" class="sensor-tag">平面扫描</span>
+      </div>
+      <div class="top-actions">
+        <button id="btn-rescan" class="icon-btn" title="重新扫描真实平面">🎯 重扫平面</button>
+      </div>
+    </header>
+
+    <div id="toast" class="toast"></div>
+
+    <!-- Real-time Fixed Plane Feature Scanner HUD -->
+    <div id="scan-hud" class="scan-hud hidden">
+      <div class="scan-pill">
+        <span class="radar-dot"></span>
+        <span id="scan-title">正在扫描真实桌面/地面平面... 0%</span>
+      </div>
+      <div class="scan-track"><div id="scan-fill" class="scan-fill" style="width: 4%"></div></div>
+      <div id="scan-sub" class="scan-sub">请将手机轻缓向下对准桌面或地面自动锁定 · 也可轻点画面立即固定在该平面</div>
+    </div>
+
+    <!-- Off-Screen World-Space Directional Radar -->
+    <div id="offscreen-radar" class="offscreen-radar hidden">
+      <span id="radar-text">◀ 徽标在左侧</span>
+      <button id="btn-summon" class="summon-btn">放到眼前</button>
+    </div>
+
+    <!-- Spatial AR / 6DoF WebXR / iOS IMU Launch Gate -->
+    <div id="launch-gate" class="launch-gate hidden">
+      <div class="launch-card">
+        <div id="launch-badge" class="launch-badge">FIXED-PLANE WORLD AR</div>
+        <h2 id="launch-title">开启捷润 3D 平面空间 AR</h2>
+        <p id="launch-desc">扫描真实桌面或地面并将 3D 金属徽标固定在空间坐标中——转动或移动手机时，徽标相对实景桌面保持静止！</p>
+        <button id="btn-launch-primary" class="launch-primary">🚀 开启平面扫描 AR</button>
+        <button id="btn-launch-secondary" class="launch-secondary hidden">使用通用空间平面模式</button>
+      </div>
+    </div>
+
+    <!-- WebXR 6DoF DOM Overlay -->
+    <div id="xr-overlay" class="xr-overlay hidden">
+      <div class="xr-top">
+        <div class="brand-pill"><span class="brand-dot"></span><span>ARCore 6DoF 真实平面锚定</span></div>
+        <button id="btn-xr-exit" class="xr-exit">退出 6DoF</button>
+      </div>
+      <div id="xr-status" class="xr-status">请缓慢移动手机扫描真实桌面或地面...</div>
+      <div class="xr-bottom">
+        <button id="btn-xr-rescan" class="pill-btn">🎯 重扫平面</button>
+        <button id="btn-xr-spin" class="pill-btn">⏸ 暂停旋转</button>
+      </div>
     </div>
 
     <div class="bottom-bar">
       <div class="controls">
         <button id="btn-spin" class="pill-btn">⏸ 暂停</button>
-        <button id="btn-ar-space" class="pill-btn primary hidden">🚀 6DoF 空间放置</button>
+        <button id="btn-ar-space" class="pill-btn primary hidden">🚀 6DoF 绕行</button>
         <button id="btn-photo" class="pill-btn">📷 拍照</button>
-        <button id="btn-reset" class="pill-btn">↺ 复位</button>
+        <button id="btn-reset" class="pill-btn">↺ 放眼前</button>
       </div>
-      <div id="tip" class="tip">单指旋转 · 双指缩放 · 双击画面回到眼前</div>
+      <div id="tip" class="tip">锁定平面后徽标相对实景静止 · 点桌面可换位 · 双指缩放</div>
     </div>
 
-    <!-- iOS Native ARKit Quick Look USDZ launcher -->
     <a id="quicklook-link" rel="ar" href="./models/jierun-logo.usdz">
       <img alt="捷润 3D AR 徽标" />
     </a>
 
-    <!-- Photo Preview Modal -->
     <div id="photo-modal" class="photo-modal hidden">
       <div class="photo-card">
         <img id="photo-img" alt="捷润 3D AR 合影" />

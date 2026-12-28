@@ -9,6 +9,7 @@ const ROOT = path.resolve(__dirname, '..');
 const OUTPUT_DIR = path.join(ROOT, 'output');
 const LOGO_SRC = 'F:/AI_DigitalHuman/input/捷润Logo.jpeg';
 const LOGO_URL = 'https://zhangqiang8878.github.io/ar-dance-code/logo.html';
+const LOGO_SIMPLE_URL = 'https://zhangqiang8878.github.io/ar-dance-code/logo-simple.html';
 
 function escapeXml(str) {
   return str
@@ -96,6 +97,54 @@ async function generate() {
     .png({ compressionLevel: 9 })
     .toFile(path.join(OUTPUT_DIR, 'ar-code-jierun-logo.png'));
 
+  // 2b. Dedicated Instant / Minimal-Step Jierun 3D AR Code (points to logo-simple.html)
+  const simpleQrSvg = await QRCode.toString(LOGO_SIMPLE_URL, {
+    type: 'svg',
+    errorCorrectionLevel: 'H',
+    margin: 3,
+    width: 1024,
+    color: { dark: '#111318', light: '#ffffff' },
+  });
+  await fs.writeFile(path.join(OUTPUT_DIR, 'ar-code-jierun-simple.svg'), simpleQrSvg, 'utf8');
+
+  const simpleQrBuf = await QRCode.toBuffer(LOGO_SIMPLE_URL, {
+    type: 'png',
+    errorCorrectionLevel: 'H',
+    margin: 2,
+    width: qrSize,
+    color: { dark: '#111318', light: '#ffffff' },
+  });
+
+  const simpleStandaloneBg = Buffer.from(`
+    <svg width="1024" height="1180" viewBox="0 0 1024 1180" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="sjbg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#111319"/>
+          <stop offset="55%" stop-color="#1c1f29"/>
+          <stop offset="100%" stop-color="#190e12"/>
+        </linearGradient>
+        <linearGradient id="sjborder" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#ef4444"/>
+          <stop offset="50%" stop-color="#e2e8f0"/>
+          <stop offset="100%" stop-color="#c8121a"/>
+        </linearGradient>
+      </defs>
+      <rect width="1024" height="1180" rx="44" fill="url(#sjbg)"/>
+      <rect x="20" y="20" width="984" height="1140" rx="34" fill="none" stroke="url(#sjborder)" stroke-width="5"/>
+      <rect x="62" y="62" width="900" height="900" rx="28" fill="#ffffff"/>
+      <text x="512" y="1040" text-anchor="middle" fill="#ffffff" font-family="Microsoft YaHei, PingFang SC, sans-serif" font-size="38" font-weight="700" letter-spacing="2">捷润极简 3D AR · 扫码直显固定在眼前</text>
+      <text x="512" y="1098" text-anchor="middle" fill="#fca5a5" font-family="Segoe UI, Arial, sans-serif" font-size="19">${escapeXml(LOGO_SIMPLE_URL)}</text>
+    </svg>
+  `);
+
+  await sharp(simpleStandaloneBg)
+    .composite([
+      { input: simpleQrBuf, top: 82, left: 82 },
+      { input: badgeWithRing, top: Math.round(512 - 86), left: Math.round(512 - 86) },
+    ])
+    .png({ compressionLevel: 9 })
+    .toFile(path.join(OUTPUT_DIR, 'ar-code-jierun-simple.png'));
+
   // 3. Printable Executive Brand Display Card (1200x1600)
   const heroW = 540;
   const heroH = 405;
@@ -181,6 +230,8 @@ async function generate() {
   console.log('[Jierun AR Code] Generated:');
   console.log('  - output/ar-code-jierun-logo.png');
   console.log('  - output/ar-code-jierun-logo.svg');
+  console.log('  - output/ar-code-jierun-simple.png');
+  console.log('  - output/ar-code-jierun-simple.svg');
   console.log('  - output/ar-card-jierun-logo.png');
 }
 

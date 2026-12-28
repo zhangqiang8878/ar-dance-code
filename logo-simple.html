@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0d0e14" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <title>捷润 3D AR</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d0e14;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    #stage {
+      position: relative;
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 42%, #1d2029, #0b0c11 76%);
+    }
+    #cam {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 1;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      pointer-events: none;
+    }
+    #cam.live { opacity: 1; }
+    #flow-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      pointer-events: none;
+      opacity: 0;
+    }
+    #gl {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 3;
+      touch-action: none;
+    }
+    #spinner {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 38px;
+      height: 38px;
+      margin: -19px 0 0 -19px;
+      z-index: 10;
+      border-radius: 50%;
+      border: 3px solid rgba(255, 255, 255, 0.2);
+      border-top-color: #dc2626;
+      animation: spin 0.85s linear infinite;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+    #spinner.hide { opacity: 0; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    #hint {
+      position: absolute;
+      left: 50%;
+      bottom: calc(28px + env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      z-index: 12;
+      padding: 7px 16px;
+      border-radius: 999px;
+      background: rgba(15, 16, 22, 0.65);
+      color: rgba(255, 255, 255, 0.92);
+      font-size: 13px;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+    #hint.show { opacity: 1; }
+
+    /* Appears ONLY when user turns away from the stationary anchored 3D logo */
+    #radar {
+      position: absolute;
+      top: 48%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 14;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px 8px 14px;
+      border-radius: 999px;
+      background: rgba(15, 16, 22, 0.82);
+      border: 1px solid rgba(239, 68, 68, 0.6);
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 700;
+      white-space: nowrap;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+    #radar.hidden { display: none; }
+    #radar.dir-left { left: 12px; transform: translate(0, -50%); }
+    #radar.dir-right { left: auto; right: 12px; transform: translate(0, -50%); }
+    #radar.dir-up { top: calc(24px + env(safe-area-inset-top)); transform: translate(-50%, 0); }
+    #radar.dir-down { top: auto; bottom: calc(30px + env(safe-area-inset-bottom)); transform: translate(-50%, 0); }
+    #btn-back {
+      border: none;
+      border-radius: 999px;
+      padding: 4px 10px;
+      background: #c8121a;
+      color: #fff;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <video id="cam" autoplay muted playsinline webkit-playsinline></video>
+    <canvas id="flow-canvas"></canvas>
+    <div id="gl"></div>
+    <div id="spinner"></div>
+    <div id="hint">轻点屏幕开启相机</div>
+    <div id="radar" class="hidden">
+      <span id="radar-text">◀ 徽标在左侧</span>
+      <button id="btn-back">回眼前</button>
+    </div>
+  </div>
+  <script type="module" src="/src/logo-simple.js"></script>
+</body>
+</html>

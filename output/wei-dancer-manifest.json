@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "assetId": "wei-zong",
+  "type": "skinned-mesh",
+  "units": "m",
+  "upAxis": "Y",
+  "webModel": "wei-dancer.glb",
+  "bytes": 2117720,
+  "mb": 2.02,
+  "sha256": "5c152a5e8fb1bd9fda7362885a3215bdc2678ed41895f776d7e0c991d7c22c3b",
+  "clipName": "WeiDance",
+  "durationSec": 9.967,
+  "frames": 300,
+  "fps": 30,
+  "threeLoopSamples15Hz": 449,
+  "above2cm": 0,
+  "above2cmRatio": 0,
+  "belowNeg2cm": 0,
+  "minShoeY_cm": -0.01,
+  "maxShoeY_cm": 0.51,
+  "seamJump_cm": 0.56,
+  "motionSource": "F:/AI_DigitalHuman/runs/wei-dance-001/run1/motion_data.json"
+}

@@ -2,6 +2,8 @@
 
 [扫码入口](https://zhangqiang8878.github.io/ar-dance-code/) · [本地二维码及追踪卡预览](output/preview.html)
 
+**后续开发** · [数字人本地生成与 AR 接入方案](docs/digital-human-development.md) · [模型试验与真机验收记录模板](docs/digital-human-run-template.md)
+
 二维码指向部署地址。本地修改或构建不会改变已发布网页。推送 main 后，Pages 工作流执行测试、构建并部署 dist。
 
 ## 照片角色
@@ -29,6 +31,18 @@
 「更多」可调整舞速、旋转、替换模型或视频。建议使用资源完整的 GLB。相机模拟下可按需开启人物前景遮挡，首次使用会下载本地托管的 MediaPipe 资源。所有检测到的人物都将作为前景，未测量真实深度。
 
 网页预览、相机模拟和卡片模式支持合成照片。支持 MediaRecorder 和 canvas.captureStream 的浏览器还可录制最多 15 秒无声视频，输出格式由浏览器决定。相机画面、录像和本地文件由浏览器处理，不上传。WebXR 和系统 AR 请使用设备自带拍摄功能。
+
+## 魏总 3D 跳舞 AR 码
+
+独立入口 [wei-dance.html](wei-dance.html) 使用纯 3D 骨骼模型：角色外观按根目录 `wei人物.jpg` 生成，动作由 `魏总跳舞.mp4` 经 FlowHMR 估计并重定向烘焙为 300 帧、30 fps 的 GLB 动画，网页加载 `public/models/wei-dancer.glb` 与 `public/audio/wei-dance.m4a` 原声。扫码后打开相机扫描真实平面，轻点固定人物；固定后横向拖动即可 360° 绕看正面与背面，支持双指缩放和双击重扫。无摄像头时进入 3D 预览，可拖动环绕查看。
+
+```bash
+npm run generate:wei-code
+npm test
+npm run build
+```
+
+二维码输出为 `output/ar-code-wei-dance.png`（带品牌徽章）、`output/ar-code-wei-dance-pure.png`（纯码）和 `output/ar-code-wei-dance.svg`，目标地址可用 `npm run generate:wei-code -- --url <页面地址>` 覆盖。重新生成模型依次运行 `node scripts/build-wei-dancer.mjs`（内部调用 `scripts/wei-rig.mjs` 与 `scripts/retarget-motion.mjs`）。
 
 ## 开发和验证
 

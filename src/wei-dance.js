@@ -1,11 +1,13 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { WorldCameraTracker, computeRealCameraFov } from './ar/worldCameraTracker.js';
 import { VisualPlaneScanner } from './ar/planeScanner.js';
 import { HorizontalHitWindow } from './ar/placement.js';
 
-const VIDEO_URL = './videos/wei-dance-sbs.mp4';
+const MODEL_URL = './models/wei-dancer.glb';
+const AUDIO_URL = './audio/wei-dance.m4a';
 const EYE_HEIGHT = 1.44;
-const BASE_SUBJECT_HEIGHT = 1.62; // Real-world scale reference (~1.62m full-body standing)
+const BASE_SUBJECT_HEIGHT = 1.72; // Real-world scale reference (~1.72m full-body standing)
 
 const camEl = document.getElementById('cam');
 const scanCanvas = document.getElementById('scan-canvas');
@@ -50,124 +52,127 @@ function hideHint() {
 }
 
 // ============================================================================
-// 1. High-Precision Side-by-Side Alpha-Split Video Texture & Shaders
+// 1. 3D Skeleton Dancer Model (Wei Zong GLB, baked FlowHMR motion)
 // ============================================================================
-const danceVideo = document.createElement('video');
-danceVideo.crossOrigin = 'anonymous';
-danceVideo.loop = true;
-danceVideo.muted = true;
-danceVideo.playsInline = true;
-danceVideo.setAttribute('playsinline', '');
-danceVideo.setAttribute('webkit-playsinline', '');
-danceVideo.preload = 'auto';
-danceVideo.style.cssText =
-  'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.001;pointer-events:none;z-index:-1;';
-document.body.appendChild(danceVideo);
+const dancerRoot = new THREE.Group();
+let dancerModel = null;
+let mixer = null;
+let danceAction = null;
+let clipDuration = 10;
+let modelReady = false;
+let danceTime = 0;
 
-const videoTexture = new THREE.VideoTexture(danceVideo);
-videoTexture.minFilter = THREE.LinearFilter;
-videoTexture.magFilter = THREE.LinearFilter;
-videoTexture.colorSpace = THREE.SRGBColorSpace;
-videoTexture.generateMipmaps = false;
+function loadDancerModel() {
+  return new Promise((resolve) => {
+    const loader = new GLTFLoader();
+    loader.load(
+      MODEL_URL,
+      (gltf) => {
+        const model = gltf.scene;
+        model.traverse((obj) => {
+          if (!obj.isMesh) return;
+          obj.frustumCulled = false;
+          obj.castShadow = false;
+          obj.receiveShadow = false;
+        });
 
-const SBS_VERTEX_SHADER = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
+        const clip =
+          gltf.animations.find((a) => a.name === 'WeiDance') || gltf.animations[0];
+        if (!clip) {
+          spinnerEl.classList.add('hide');
+          showHint('3D 人物模型缺少舞蹈动画，请刷新重试', 4200);
+          resolve(false);
+          return;
+        }
+        clipDuration = clip.duration || 10;
+        mixer = new THREE.AnimationMixer(model);
+        danceAction = mixer.clipAction(clip);
+        danceAction.setLoop(THREE.LoopRepeat, Infinity);
+        danceAction.play();
+        mixer.setTime(0);
+        model.updateMatrixWorld(true);
 
-// Photorealistic Side-by-Side Alpha-Split Fragment Shader (Left=RGB, Right=Alpha)
-const SBS_FRAGMENT_SHADER = /* glsl */ `
-  precision highp float;
-
-  uniform sampler2D uVideoTex;
-  uniform vec2 uTexelSize;
-  uniform float uOpacity;
-
-  varying vec2 vUv;
-
-  float sampleAlpha(vec2 uv) {
-    vec2 aUv = vec2(0.5 + clamp(uv.x, 0.003, 0.997) * 0.5, clamp(uv.y, 0.002, 0.998));
-    vec3 c = texture2D(uVideoTex, aUv).rgb;
-    return dot(c, vec3(0.299, 0.587, 0.114));
-  }
-
-  void main() {
-    float u = clamp(vUv.x, 0.003, 0.997);
-    vec2 rgbUv = vec2(u * 0.5, clamp(vUv.y, 0.002, 0.998));
-    vec3 rgb = texture2D(uVideoTex, rgbUv).rgb;
-
-    // 5-tap subpixel alpha smoothing keeps sneakers, hair, and hands crisp without jagged edges
-    float a0 = sampleAlpha(vUv);
-    float a1 = sampleAlpha(vUv + vec2(uTexelSize.x, 0.0));
-    float a2 = sampleAlpha(vUv - vec2(uTexelSize.x, 0.0));
-    float a3 = sampleAlpha(vUv + vec2(0.0, uTexelSize.y));
-    float a4 = sampleAlpha(vUv - vec2(0.0, uTexelSize.y));
-    float aAvg = (a0 * 2.5 + a1 + a2 + a3 + a4) / 6.5;
-
-    // Suppress H.264 micro-noise in transparent background while keeping soft edge feathering
-    float alpha = smoothstep(0.06, 0.94, aAvg);
-
-    // Outer 1% seam guard
-    float borderX = smoothstep(0.0, 0.012, vUv.x) * smoothstep(1.0, 0.988, vUv.x);
-    float borderTop = smoothstep(1.0, 0.988, vUv.y);
-    alpha *= borderX * borderTop * uOpacity;
-
-    if (alpha < 0.015) discard;
-
-    // Subtle ground contact ambient darkening right under sneaker soles
-    float footContact = mix(0.92, 1.0, smoothstep(0.0, 0.035, vUv.y));
-    rgb *= footContact;
-
-    gl_FragColor = vec4(rgb, alpha);
-  }
-`;
-
-// Real-Time Projected Silhouette Floor Shadow Shader (moves in live sync with dance!)
-const SHADOW_FRAGMENT_SHADER = /* glsl */ `
-  precision highp float;
-
-  uniform sampler2D uVideoTex;
-  uniform float uShadowOpacity;
-
-  varying vec2 vUv;
-
-  float sampleMask(vec2 uv) {
-    if (uv.x < 0.01 || uv.x > 0.99 || uv.y < 0.01 || uv.y > 0.99) return 0.0;
-    vec2 aUv = vec2(0.5 + uv.x * 0.5, uv.y);
-    return dot(texture2D(uVideoTex, aUv).rgb, vec3(0.299, 0.587, 0.114));
-  }
-
-  void main() {
-    // Flip vUv.y so feet (v=0) connect at front edge of shadow plane and head projects backward
-    vec2 p = vec2(vUv.x, 1.0 - vUv.y);
-    // Gentle directional sunlight skew toward back-right
-    p.x -= p.y * 0.16;
-
-    // Soft 9-tap shadow blur proportional to height above floor
-    float blur = mix(0.004, 0.022, p.y);
-    float s = sampleMask(p) * 2.0;
-    s += sampleMask(p + vec2(blur, 0.0));
-    s += sampleMask(p - vec2(blur, 0.0));
-    s += sampleMask(p + vec2(0.0, blur));
-    s += sampleMask(p - vec2(0.0, blur));
-    s += sampleMask(p + vec2(blur, blur) * 0.7);
-    s += sampleMask(p - vec2(blur, blur) * 0.7);
-    s += sampleMask(p + vec2(blur, -blur) * 0.7);
-    s += sampleMask(p + vec2(-blur, blur) * 0.7);
-    s /= 10.0;
-
-    float fade = (1.0 - smoothstep(0.18, 0.98, p.y)) * smoothstep(0.0, 0.05, p.y);
-    float alpha = smoothstep(0.08, 0.85, s) * fade * uShadowOpacity;
-    if (alpha < 0.005) discard;
-    gl_FragColor = vec4(0.02, 0.03, 0.06, alpha);
-  }
-`;
+        const bounds = new THREE.Box3().setFromObject(model);
+        const rawHeight = Math.max(0.5, bounds.max.y - bounds.min.y);
+        const scale = BASE_SUBJECT_HEIGHT / rawHeight;
+        model.scale.setScalar(scale);
+        model.position.y = -bounds.min.y * scale;
+        dancerRoot.add(model);
+        dancerModel = model;
+        modelReady = true;
+        spinnerEl.classList.add('hide');
+        resolve(true);
+      },
+      undefined,
+      () => {
+        spinnerEl.classList.add('hide');
+        showHint('3D 人物模型加载失败，请刷新重试', 4500);
+        resolve(false);
+      }
+    );
+  });
+}
 
 // ============================================================================
-// 2. Unified 3D World Scene (y = 0 physical plane, camera at eye height)
+// 2. Master Timeline & Original Audio Track
+// ============================================================================
+const danceAudio = new Audio();
+danceAudio.src = AUDIO_URL;
+danceAudio.preload = 'auto';
+danceAudio.loop = true;
+danceAudio.muted = true;
+danceAudio.playsInline = true;
+
+let audioUnlocked = false;
+
+function updateAudioButtons() {
+  const isMuted = danceAudio.muted;
+  const label = isMuted ? '🔇 开声' : '🔊 静音';
+  btnAudio.textContent = label;
+  btnXrAudio.textContent = label;
+  btnAudio.classList.toggle('accent', isMuted);
+  btnXrAudio.classList.toggle('accent', isMuted);
+}
+
+async function ensureAudioPlaying() {
+  if (danceAudio.paused) {
+    try {
+      await danceAudio.play();
+    } catch {
+      danceAudio.muted = true;
+      updateAudioButtons();
+      await danceAudio.play().catch(() => {});
+    }
+  }
+}
+
+function unmuteFromGesture(showFeedback = true) {
+  danceAudio.muted = false;
+  audioUnlocked = true;
+  updateAudioButtons();
+  try {
+    danceAudio.currentTime = danceTime % clipDuration;
+  } catch {}
+  ensureAudioPlaying();
+  if (showFeedback) {
+    showHint('已开启原声音乐', 1500);
+  }
+}
+
+function toggleAudio() {
+  danceAudio.muted = !danceAudio.muted;
+  audioUnlocked = !danceAudio.muted;
+  updateAudioButtons();
+  if (!danceAudio.muted) {
+    try {
+      danceAudio.currentTime = danceTime % clipDuration;
+    } catch {}
+    ensureAudioPlaying();
+  }
+}
+
+// ============================================================================
+// 3. Unified 3D World Scene (y = 0 physical plane, camera at eye height)
 // ============================================================================
 const scene = new THREE.Scene();
 const w0 = glHost.clientWidth || window.innerWidth;
@@ -183,8 +188,22 @@ const renderer = new THREE.WebGLRenderer({
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowPower ? 1.25 : 2));
 renderer.setSize(w0, h0);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
 renderer.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;';
 glHost.appendChild(renderer.domElement);
+
+// Lighting rig tuned for the PBR character (front key, cool fill, back rim).
+scene.add(new THREE.HemisphereLight(0xffffff, 0x51565f, 1.1));
+const keyLight = new THREE.DirectionalLight(0xffffff, 2.1);
+keyLight.position.set(2.2, 4.2, 3.4);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0xdfe8ff, 0.75);
+fillLight.position.set(-2.8, 2.6, 1.8);
+scene.add(fillLight);
+const rimLight = new THREE.DirectionalLight(0xffffff, 0.9);
+rimLight.position.set(0.4, 3.0, -3.4);
+scene.add(rimLight);
 
 // --- 3D Floor Scanning Reticle (glides on real horizontal plane y = 0) ---
 const reticle = new THREE.Group();
@@ -254,7 +273,7 @@ aoCtx.fillStyle = aoGrad;
 aoCtx.fillRect(0, 0, 128, 128);
 
 const contactShadow = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.95, 0.55),
+  new THREE.PlaneGeometry(0.82, 0.5),
   new THREE.MeshBasicMaterial({
     map: new THREE.CanvasTexture(aoCanvas),
     transparent: true,
@@ -295,147 +314,10 @@ const rippleRing = new THREE.Mesh(
 rippleRing.position.y = 0.005;
 anchor.add(rippleRing);
 
-// Rotating Y-axis sub-group holding the standing hologram + synced dynamic floor shadow
+// Rotating Y-axis sub-group holding the 3D dancer model
 const figurePivot = new THREE.Group();
+figurePivot.add(dancerRoot);
 anchor.add(figurePivot);
-
-const sbsMaterial = new THREE.ShaderMaterial({
-  uniforms: {
-    uVideoTex: { value: videoTexture },
-    uTexelSize: { value: new THREE.Vector2(1 / 560, 1 / 864) },
-    uOpacity: { value: 1.0 },
-  },
-  vertexShader: SBS_VERTEX_SHADER,
-  fragmentShader: SBS_FRAGMENT_SHADER,
-  transparent: true,
-  side: THREE.DoubleSide,
-  depthWrite: true,
-});
-
-const defaultAspect = 560 / 864;
-const subjectGeo = new THREE.PlaneGeometry(BASE_SUBJECT_HEIGHT * defaultAspect, BASE_SUBJECT_HEIGHT);
-subjectGeo.translate(0, BASE_SUBJECT_HEIGHT / 2, 0);
-const subjectMesh = new THREE.Mesh(subjectGeo, sbsMaterial);
-subjectMesh.renderOrder = 3;
-figurePivot.add(subjectMesh);
-
-// Real-Time Dynamic Cast Shadow projected onto y = 0 behind his feet
-const shadowMaterial = new THREE.ShaderMaterial({
-  uniforms: {
-    uVideoTex: { value: videoTexture },
-    uShadowOpacity: { value: 0.34 },
-  },
-  vertexShader: SBS_VERTEX_SHADER,
-  fragmentShader: SHADOW_FRAGMENT_SHADER,
-  transparent: true,
-  depthWrite: false,
-  side: THREE.DoubleSide,
-});
-const castShadowGeo = new THREE.PlaneGeometry(
-  BASE_SUBJECT_HEIGHT * defaultAspect * 1.08,
-  BASE_SUBJECT_HEIGHT * 0.72
-);
-castShadowGeo.rotateX(-Math.PI / 2);
-castShadowGeo.translate(0, 0.003, -BASE_SUBJECT_HEIGHT * 0.34);
-const castShadowMesh = new THREE.Mesh(castShadowGeo, shadowMaterial);
-castShadowMesh.renderOrder = 1;
-figurePivot.add(castShadowMesh);
-
-function syncVideoAspect() {
-  if (!danceVideo.videoWidth || !danceVideo.videoHeight) return;
-  const singleW = danceVideo.videoWidth * 0.5;
-  const singleH = danceVideo.videoHeight;
-  const aspect = THREE.MathUtils.clamp(singleW / singleH, 0.35, 1.4);
-
-  sbsMaterial.uniforms.uTexelSize.value.set(1 / singleW, 1 / singleH);
-
-  const newSubGeo = new THREE.PlaneGeometry(BASE_SUBJECT_HEIGHT * aspect, BASE_SUBJECT_HEIGHT);
-  newSubGeo.translate(0, BASE_SUBJECT_HEIGHT / 2, 0);
-  subjectMesh.geometry.dispose();
-  subjectMesh.geometry = newSubGeo;
-
-  const newShGeo = new THREE.PlaneGeometry(
-    BASE_SUBJECT_HEIGHT * aspect * 1.08,
-    BASE_SUBJECT_HEIGHT * 0.72
-  );
-  newShGeo.rotateX(-Math.PI / 2);
-  newShGeo.translate(0, 0.003, -BASE_SUBJECT_HEIGHT * 0.34);
-  castShadowMesh.geometry.dispose();
-  castShadowMesh.geometry = newShGeo;
-}
-
-// ============================================================================
-// 3. Video Loading & Audio Control
-// ============================================================================
-let videoLoaded = false;
-let audioUnlocked = false;
-
-function updateAudioButtons() {
-  const isMuted = danceVideo.muted;
-  const label = isMuted ? '🔇 开声' : '🔊 静音';
-  btnAudio.textContent = label;
-  btnXrAudio.textContent = label;
-  btnAudio.classList.toggle('accent', isMuted);
-  btnXrAudio.classList.toggle('accent', isMuted);
-}
-
-async function ensureVideoPlaying() {
-  if (!videoLoaded) return;
-  if (danceVideo.paused) {
-    try {
-      await danceVideo.play();
-    } catch {
-      danceVideo.muted = true;
-      updateAudioButtons();
-      await danceVideo.play().catch(() => {});
-    }
-  }
-}
-
-function unmuteFromGesture(showFeedback = true) {
-  if (!videoLoaded) return;
-  danceVideo.muted = false;
-  audioUnlocked = true;
-  updateAudioButtons();
-  ensureVideoPlaying();
-  if (showFeedback) {
-    showHint('已开启原声音乐', 1500);
-  }
-}
-
-function toggleAudio() {
-  danceVideo.muted = !danceVideo.muted;
-  audioUnlocked = !danceVideo.muted;
-  updateAudioButtons();
-  ensureVideoPlaying();
-}
-
-function loadDanceVideo() {
-  return new Promise((resolve) => {
-    const onReady = () => {
-      cleanup();
-      videoLoaded = true;
-      syncVideoAspect();
-      spinnerEl.classList.add('hide');
-      ensureVideoPlaying();
-      resolve(true);
-    };
-    const onErr = () => {
-      cleanup();
-      spinnerEl.classList.add('hide');
-      showHint('舞蹈视频加载失败，请刷新重试', 4000);
-      resolve(false);
-    };
-    const cleanup = () => {
-      danceVideo.removeEventListener('loadeddata', onReady);
-      danceVideo.removeEventListener('error', onErr);
-    };
-    danceVideo.addEventListener('loadeddata', onReady);
-    danceVideo.addEventListener('error', onErr);
-    danceVideo.src = VIDEO_URL;
-    danceVideo.load();
-  });
-}
 
 // ============================================================================
 // 4. Camera, Plane Scanning & Fixed World-Space Anchoring
@@ -461,6 +343,7 @@ const targetAnchorPos = new THREE.Vector3(0, 0, -2.1);
 let currentScale = 0.85;
 let targetScale = 0.85;
 let currentYaw = 0;
+let targetYaw = 0;
 
 // Desktop studio fallback orbit state
 let studioOrbitYaw = 0;
@@ -507,10 +390,13 @@ function placeAtWorldPoint(worldPoint, { distance = null, fromTap = false } = {}
   targetScale = THREE.MathUtils.clamp(dist * 0.4, 0.42, 1.05);
   currentScale = targetScale;
 
+  // Face the viewer at placement, then stay fixed in world space so walking
+  // around (or dragging) reveals the full 360° 3D model.
   currentYaw = Math.atan2(
     camera.position.x - worldPoint.x,
     camera.position.z - worldPoint.z
   );
+  targetYaw = currentYaw;
   figurePivot.rotation.y = currentYaw;
 
   spawnProgress = 0;
@@ -522,12 +408,14 @@ function placeAtWorldPoint(worldPoint, { distance = null, fromTap = false } = {}
   // Keep scanner in locked mode so optical flow tracks surface when IMU isn't available
   scanner.state = 'locked';
   scanner.lockFlash = 0.85;
-  ensureVideoPlaying();
+  ensureAudioPlaying();
 
   if (fromTap) {
-    showHint('已固定在平面 · 拖动调位置，双指可缩放', 2400);
-  } else if (danceVideo.muted) {
-    showHint('人物已固定在平面 · 轻点画面开启音乐', 2600);
+    showHint('已固定在平面 · 左右拖动 360° 旋转，双指缩放', 2600);
+  } else if (danceAudio.muted) {
+    showHint('人物已固定在平面 · 左右拖动旋转 360° · 轻点开启音乐', 2800);
+  } else {
+    showHint('人物已固定在平面 · 左右拖动旋转 360°', 2400);
   }
 }
 
@@ -543,12 +431,15 @@ function enterStudioFallback() {
   anchor.position.set(0, 0, 0);
   targetScale = 1.0;
   currentScale = 1.0;
+  currentYaw = 0;
+  targetYaw = 0;
+  figurePivot.rotation.y = 0;
   spawnProgress = 1;
   rippleProgress = 1;
   anchor.visible = true;
   topBarEl.classList.add('show');
-  showHint('未检测到摄像头 · 已进入 3D 预览（拖动旋转 / 滚轮缩放）', 3200);
-  ensureVideoPlaying();
+  showHint('未检测到摄像头 · 已进入 3D 预览（拖动环绕 / 滚轮缩放）', 3200);
+  ensureAudioPlaying();
 }
 
 async function startCamera() {
@@ -652,6 +543,23 @@ function resetXrPlacement() {
   xrStatus.textContent = '移动手机扫描真实桌面或地面…';
 }
 
+function placeInXr(p) {
+  const xrCam = renderer.xr.getCamera();
+  anchor.position.copy(p);
+  const dist = Math.hypot(p.x - xrCam.position.x, p.z - xrCam.position.z);
+  targetScale = THREE.MathUtils.clamp(dist * 0.42, 0.35, 1.0);
+  currentScale = targetScale;
+  anchor.scale.setScalar(currentScale);
+  const faceYaw = Math.atan2(xrCam.position.x - p.x, xrCam.position.z - p.z);
+  currentYaw = faceYaw;
+  targetYaw = faceYaw;
+  figurePivot.rotation.y = faceYaw;
+  anchor.visible = true;
+  reticle.visible = false;
+  xrPlaced = true;
+  xrStatus.textContent = '已 6DoF 固定在真实平面 · 可绕行 360° 观看';
+}
+
 async function startWebXr() {
   if (xrSession || !navigator.xr) return;
   try {
@@ -678,22 +586,13 @@ async function startWebXr() {
 
     xrOverlay.classList.add('active');
     resetXrPlacement();
-    ensureVideoPlaying();
+    ensureAudioPlaying();
 
     session.addEventListener('select', () => {
       if (!audioUnlocked) unmuteFromGesture(false);
       if (reticle.visible) {
         const p = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
-        anchor.position.copy(p);
-        const xrCam = renderer.xr.getCamera();
-        const dist = Math.hypot(p.x - xrCam.position.x, p.z - xrCam.position.z);
-        targetScale = THREE.MathUtils.clamp(dist * 0.42, 0.35, 1.0);
-        currentScale = targetScale;
-        anchor.scale.setScalar(currentScale);
-        anchor.visible = true;
-        reticle.visible = false;
-        xrPlaced = true;
-        xrStatus.textContent = '已 6DoF 固定在真实平面 · 可走动观看';
+        placeInXr(p);
       }
     });
 
@@ -729,16 +628,7 @@ async function startWebXr() {
           reticle.matrix.fromArray(mat);
           if (xrHits.sample(mat, time)) {
             const p = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
-            anchor.position.copy(p);
-            const xrCam = renderer.xr.getCamera();
-            const dist = Math.hypot(p.x - xrCam.position.x, p.z - xrCam.position.z);
-            targetScale = THREE.MathUtils.clamp(dist * 0.42, 0.35, 1.0);
-            currentScale = targetScale;
-            anchor.scale.setScalar(currentScale);
-            anchor.visible = true;
-            reticle.visible = false;
-            xrPlaced = true;
-            xrStatus.textContent = '已 6DoF 固定在真实平面 · 可走动观看';
+            placeInXr(p);
           }
         } else {
           xrHits.sample(null, time);
@@ -748,12 +638,6 @@ async function startWebXr() {
 
       if (xrPlaced) {
         anchor.visible = true;
-        const xrCam = renderer.xr.getCamera();
-        const yaw = Math.atan2(
-          xrCam.position.x - anchor.position.x,
-          xrCam.position.z - anchor.position.z
-        );
-        figurePivot.rotation.y = yaw;
       }
 
       renderer.render(scene, camera);
@@ -795,7 +679,7 @@ function bindControls() {
     } else if (cameraActive && camEl.paused) {
       camEl.play().catch(() => {});
     }
-    ensureVideoPlaying();
+    ensureAudioPlaying();
   };
 
   el.addEventListener('pointerdown', (e) => {
@@ -832,11 +716,8 @@ function bindControls() {
         studioOrbitYaw -= dx * 0.008;
         studioOrbitPitch = THREE.MathUtils.clamp(studioOrbitPitch + dy * 0.006, 0.02, 0.72);
       } else if (arState === 'placed' && dragged) {
-        // 1-finger drag smoothly repositions dancer along the horizontal plane y = 0
-        camera.updateMatrixWorld();
-        const ndc = screenToNdc(e.clientX, e.clientY);
-        const hit = tracker.raycastFloorPlane(camera, ndc.x, ndc.y, 0);
-        targetAnchorPos.set(hit.point.x, 0, hit.point.z);
+        // 1-finger horizontal drag turntables the 3D model to inspect the full 360°.
+        targetYaw += dx * 0.011;
       }
     } else if (pointers.size === 2) {
       const [a, b] = Array.from(pointers.values());
@@ -868,11 +749,11 @@ function bindControls() {
       } else if (arState === 'placed') {
         if (isDoubleTap) {
           enterPlaneScan();
-        } else if (!audioUnlocked || danceVideo.muted) {
+        } else if (!audioUnlocked || danceAudio.muted) {
           unmuteFromGesture(true);
         }
       } else if (arState === 'studio') {
-        if (!audioUnlocked || danceVideo.muted) {
+        if (!audioUnlocked || danceAudio.muted) {
           unmuteFromGesture(true);
         }
       }
@@ -942,6 +823,28 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
 
+  // Master dance timeline: drives skeletal animation and keeps audio in sync.
+  if (modelReady) {
+    danceTime += dt;
+    if (danceTime >= clipDuration) {
+      danceTime -= clipDuration;
+      if (!danceAudio.paused) {
+        try {
+          danceAudio.currentTime = danceTime;
+        } catch {}
+      }
+    }
+    if (mixer) mixer.setTime(danceTime);
+    if (!danceAudio.paused) {
+      const drift = danceAudio.currentTime - danceTime;
+      if (drift > 0.28 || drift < -0.28) {
+        try {
+          danceAudio.currentTime = danceTime;
+        } catch {}
+      }
+    }
+  }
+
   if (arState === 'studio') {
     const camX = Math.sin(studioOrbitYaw) * Math.cos(studioOrbitPitch) * studioDist;
     const camY = Math.max(0.45, Math.sin(studioOrbitPitch) * studioDist + 0.72);
@@ -953,8 +856,6 @@ function animate() {
     currentScale += (targetScale - currentScale) * smooth;
     anchor.scale.setScalar(currentScale);
 
-    const targetYaw = Math.atan2(camera.position.x, camera.position.z);
-    figurePivot.rotation.y = targetYaw;
     stageRingMat.opacity = 0.34 + 0.12 * Math.sin(elapsed * 2.8);
   } else if (cameraActive) {
     camera.position.set(0, EYE_HEIGHT, 0);
@@ -1030,16 +931,12 @@ function animate() {
       // Subtle alive anchor ring pulse on y = 0
       stageRingMat.opacity = 0.34 + 0.12 * Math.sin(elapsed * 3.2);
 
-      // Cylindrical Y-axis facing keeps standing dancer naturally oriented toward viewer
-      // while anchor position, floor ring & real-time shadow stay FIXED on the plane!
-      const desiredYaw = Math.atan2(
-        camera.position.x - anchorPos.x,
-        camera.position.z - anchorPos.z
-      );
-      let deltaYaw = desiredYaw - currentYaw;
+      // World-space orientation stays fixed (no billboarding): walking around the
+      // fixed anchor or dragging horizontally reveals every side of the 3D model.
+      let deltaYaw = targetYaw - currentYaw;
       while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
       while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
-      currentYaw += deltaYaw * (1 - Math.exp(-dt * 10));
+      currentYaw += deltaYaw * (1 - Math.exp(-dt * 12));
       figurePivot.rotation.y = currentYaw;
 
       // Offscreen guidance pill ONLY when user turns away from the fixed spot
@@ -1076,21 +973,21 @@ window.addEventListener('resize', () => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    danceVideo.pause();
+    danceAudio.pause();
   } else {
     if (cameraActive && camEl.paused) camEl.play().catch(() => {});
-    ensureVideoPlaying();
+    if (audioUnlocked && !danceAudio.muted) ensureAudioPlaying();
   }
 });
 
 window.addEventListener('pagehide', () => {
   stopCamera();
-  danceVideo.pause();
+  danceAudio.pause();
 });
 
 bindControls();
 updateAudioButtons();
 detectWebXrSupport();
-loadDanceVideo();
+loadDancerModel();
 startCamera();
 requestAnimationFrame(animate);

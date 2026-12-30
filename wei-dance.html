@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#070910" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <title>魏总 3D AR 热舞</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070910;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    #stage {
+      position: relative;
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 38%, #1a2136, #070910 76%);
+    }
+
+    #cam {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 1;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      pointer-events: none;
+    }
+    #cam.live { opacity: 1; }
+
+    #scan-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    #gl {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 3;
+      touch-action: none;
+    }
+
+    /* Minimal loading spinner */
+    #spinner {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 38px;
+      height: 38px;
+      margin: -19px 0 0 -19px;
+      z-index: 10;
+      border-radius: 50%;
+      border: 3px solid rgba(255, 255, 255, 0.2);
+      border-top-color: #38e8ff;
+      animation: spin 0.85s linear infinite;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+    #spinner.hide { opacity: 0; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Ultra-minimal top-right utility pills (shown only after placement) */
+    #top-bar {
+      position: fixed;
+      top: calc(14px + env(safe-area-inset-top));
+      right: calc(14px + env(safe-area-inset-right));
+      z-index: 16;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+    #top-bar.show {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .mini-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 999px;
+      padding: 7px 12px;
+      background: rgba(10, 14, 24, 0.62);
+      color: #f8fafc;
+      font-size: 12.5px;
+      font-weight: 600;
+      letter-spacing: 0.2px;
+      cursor: pointer;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .mini-btn:active { transform: scale(0.95); }
+    .mini-btn.accent {
+      border-color: rgba(56, 232, 255, 0.55);
+      background: rgba(14, 34, 48, 0.72);
+      color: #bae6fd;
+    }
+    .mini-btn.hidden { display: none; }
+
+    /* Plane scanning HUD pill (shown ONLY during plane scan) */
+    #scan-hud {
+      position: fixed;
+      left: 50%;
+      bottom: calc(28px + env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      z-index: 14;
+      width: min(312px, calc(100vw - 32px));
+      padding: 11px 16px 12px;
+      border-radius: 16px;
+      background: rgba(8, 12, 22, 0.72);
+      border: 1px solid rgba(56, 232, 255, 0.36);
+      text-align: center;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.22s ease;
+    }
+    #scan-hud.show { opacity: 1; }
+    #scan-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #f8fafc;
+      margin-bottom: 7px;
+    }
+    .scan-track {
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      overflow: hidden;
+      margin-bottom: 6px;
+    }
+    #scan-fill {
+      width: 0%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #38e8ff, #60a5fa, #34d399);
+      transition: width 0.12s linear;
+    }
+    #scan-sub {
+      font-size: 11.5px;
+      color: rgba(226, 232, 240, 0.84);
+    }
+
+    /* Compact toast / tap-to-open-camera hint */
+    #hint {
+      position: fixed;
+      left: 50%;
+      bottom: calc(28px + env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      z-index: 15;
+      padding: 9px 18px;
+      border-radius: 999px;
+      background: rgba(8, 12, 22, 0.74);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: rgba(255, 255, 255, 0.94);
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      pointer-events: none;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      opacity: 0;
+      transition: opacity 0.22s ease;
+    }
+    #hint.show { opacity: 1; }
+
+    /* Appears ONLY when user turns away from the fixed anchored dancer */
+    #radar {
+      position: fixed;
+      top: 48%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 15;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px 8px 14px;
+      border-radius: 999px;
+      background: rgba(8, 12, 22, 0.84);
+      border: 1px solid rgba(56, 232, 255, 0.56);
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 700;
+      white-space: nowrap;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+    #radar.hidden { display: none; }
+    #btn-back {
+      border: none;
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #06131c;
+      background: linear-gradient(135deg, #38e8ff, #60a5fa);
+      cursor: pointer;
+    }
+
+    /* WebXR 6DoF minimal overlay (Android ARCore only) */
+    #xr-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 25;
+      display: none;
+      pointer-events: none;
+    }
+    #xr-overlay.active { display: block; }
+    #xr-top {
+      position: fixed;
+      top: calc(14px + env(safe-area-inset-top));
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: auto;
+    }
+    #xr-status {
+      position: fixed;
+      left: 50%;
+      bottom: calc(28px + env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      padding: 9px 18px;
+      border-radius: 999px;
+      background: rgba(8, 12, 22, 0.78);
+      border: 1px solid rgba(56, 232, 255, 0.45);
+      color: #f8fafc;
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      backdrop-filter: blur(10px);
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <video id="cam" autoplay muted playsinline webkit-playsinline></video>
+    <canvas id="scan-canvas"></canvas>
+    <div id="gl"></div>
+    <div id="spinner"></div>
+
+    <div id="top-bar">
+      <button id="btn-xr" class="mini-btn accent hidden" type="button">6DoF 空间</button>
+      <button id="btn-audio" class="mini-btn accent" type="button">🔇 开声</button>
+      <button id="btn-rescan" class="mini-btn" type="button">⟳ 重扫</button>
+    </div>
+
+    <div id="scan-hud">
+      <div id="scan-title">正在扫描平面…</div>
+      <div class="scan-track"><div id="scan-fill"></div></div>
+      <div id="scan-sub">缓慢移动镜头对准桌面或地面 · 轻点也可立即固定</div>
+    </div>
+
+    <div id="hint">轻点屏幕开启相机扫描平面</div>
+
+    <div id="radar" class="hidden">
+      <span id="radar-text">◀ 舞者在左侧</span>
+      <button id="btn-back" type="button">重扫</button>
+    </div>
+  </div>
+
+  <div id="xr-overlay">
+    <div id="xr-top">
+      <button id="btn-xr-exit" class="mini-btn" type="button">退出 6DoF</button>
+      <div style="display:flex;gap:8px;">
+        <button id="btn-xr-audio" class="mini-btn accent" type="button">🔇 开声</button>
+        <button id="btn-xr-rescan" class="mini-btn" type="button">⟳ 重扫</button>
+      </div>
+    </div>
+    <div id="xr-status">移动手机扫描地面或桌面…</div>
+  </div>
+
+  <script type="module" src="/src/wei-dance.js"></script>
+</body>
+</html>

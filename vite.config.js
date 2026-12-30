@@ -16,6 +16,7 @@ export default defineConfig({
         simple: path.resolve(__dirname, 'simple.html'),
         logo: path.resolve(__dirname, 'logo.html'),
         logoSimple: path.resolve(__dirname, 'logo-simple.html'),
+        weiDance: path.resolve(__dirname, 'wei-dance.html'),
       },
       output: {
         manualChunks: {

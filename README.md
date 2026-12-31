@@ -32,17 +32,24 @@
 
 网页预览、相机模拟和卡片模式支持合成照片。支持 MediaRecorder 和 canvas.captureStream 的浏览器还可录制最多 15 秒无声视频，输出格式由浏览器决定。相机画面、录像和本地文件由浏览器处理，不上传。WebXR 和系统 AR 请使用设备自带拍摄功能。
 
-## 魏总全息热舞 AR 码（微信原生空间 AR）
+## 魏总全息热舞 AR 码（H5 物理特征点锚定）
 
-- **微信扫码 + 无卡片真空间固定（推荐）**：请使用仓库内的微信小程序工程 [`wechat-miniprogram/`](wechat-miniprogram/)（`xr-frame` + VisionKit `Plane` SLAM），微信扫**小程序码**直接进入 AR 相机，全息透明视频固定在真实地面/桌面三维坐标中（米制尺度，可走近绕行）。导入、AppID、预览/发布小程序码以及回填小程序码图片到 H5 的完整步骤见文档 **[docs/wei-miniprogram-ar.md](docs/wei-miniprogram-ar.md)**。
-- **H5 网页入口 [wei-dance.html](wei-dance.html)**：使用全息透明视频 `public/videos/wei-dance-sbs.mp4`（左彩色右 Alpha，自带 AAC 原声）。在支持 `immersive-ar` 的浏览器（如安卓 Chrome / ARCore）会显示「开启实景 AR」，走真 WebXR 无标记 SLAM 平面固定；在微信内置浏览器与 iOS Safari（截至 2026 年底均无网页 WebXR AR）明确显示为预览，并提供原生小程序入口与链接复制，不再用陀螺仪/光流假装固定在实景中，也不再依赖实体追踪卡。
-- 二维码图片 `output/ar-code-wei-dance*` 仍指向 `wei-dance.html`（普通 URL 二维码无法直接指定微信内置 H5 做 SLAM；微信内直达原生 AR 请用小程序码）。若希望扫现有 URL 二维码后一键/长按跳到小程序，把生成的 `wei-mini-qrcode.png` 放到 `public/` 部署即可在页面中直接长按识别。
+入口 [wei-dance.html](wei-dance.html)（原二维码指向 `wei-dance.html`，微信「扫一扫」打开普通 URL 链接即可体验，无需小程序码、无需实体追踪卡），播放左右拼接 Alpha 透明全息视频 `public/videos/wei-dance-sbs.mp4`（自带 AAC 原声）。
+
+针对需求“触发相机授权展示全息视频；**如果能扫描到物理实景位置，则实现虚拟固定**”：
+
+1. **打开即展示**：自动调用后置摄像头（首次点击可重试授权），全息人物立即出现在摄像头实景画面上；未锁定物理位置前左上角明确标注琥珀色「未固定」，不伪装成固定。
+2. **扫描真实物理特征位置**：实时在画面里检测角点纹理，并用刚体模型引导的模板匹配验证这些特征点能否持续跟踪（约 0.7s 验证）。白墙、纯色桌面等无纹理画面不会触发自动锁定。
+3. **固定到物理特征簇本身**：锁定一组真实物理特征点（约 20 个参考模板），每帧跟踪同一组点，把全息人物底座沿射线吸附到这批物理点当前的屏幕位置，并根据点簇间距（透视大小）调整深度缩放——因此移动镜头时人物跟着实景特征走、不会钉在屏幕中央，手机靠近物理面时人物按透视变大。
+4. **丢失与手动交互**：跟踪特征大面积丢失（如镜头完全转开超过 0.45 秒）时明确退回「未固定」重新扫描，绝不跳回屏幕中央冒充固定。未固定或已固定状态下轻点屏幕可选点固定（点击处纹理不足会提示并不强行锁定，或吸附到附近真实特征点）；双指缩放大小、单指拖动微调朝向、「开声」按钮开启原声、「重扫」重新寻找物理位置。
+5. **WebXR 真 SLAM（仅支持的浏览器）**：若设备浏览器支持 `immersive-ar`（如安卓 Chrome 的 ARCore），右上角会出现「WebXR SLAM」按钮，可切换到原生无标记三维空间定位。
+
+说明边界：非 WebXR 分支属于**视觉物理特征点锚定**（跟踪真实图像特征簇 + 透视尺度估计），在特征簇留在画面内时固定观感直观且稳定；它不是 ARKit/ARCore 级三维网格 SLAM，无法保证镜头完全离开原区域后仍在未知区域保持三维坐标。若需微信内完整三维 SLAM，仓库仍保留原生小程序工程 [`wechat-miniprogram/`](wechat-miniprogram/)（见 [`docs/wei-miniprogram-ar.md`](docs/wei-miniprogram-ar.md)）。
 
 ```bash
-npm run prepare:wei-mini   # 可选：重新生成小程序包内压缩视频与音轨（需 ffmpeg）
-npm run generate:wei-code  # 可选：重新生成 H5 URL 二维码图片
 npm test
 npm run build
+npm run generate:wei-code # 可选：二维码 URL 未变，无需重生成
 ```
 
 ## 开发和验证

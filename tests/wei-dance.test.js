@@ -5,27 +5,25 @@ import path from 'node:path';
 
 const ROOT = process.cwd();
 
-test('wei-dance H5 uses WebXR SLAM when supported and honest guidance otherwise (no card tracking or fake lock)', () => {
+test('wei-dance H5 anchors only on tracked physical features, never fake-timer or textureless auto-lock', () => {
   const html = fs.readFileSync(path.join(ROOT, 'wei-dance.html'), 'utf8');
   const js = fs.readFileSync(path.join(ROOT, 'src', 'wei-dance.js'), 'utf8');
 
   assert.match(html, /src="\/src\/wei-dance\.js"/);
   assert.match(html, /id="cam"/);
-  assert.match(html, /id="btn-start-xr"/);
-  assert.match(html, /id="xr-overlay"/);
-  assert.match(html, /id="mini-modal"/);
+  assert.match(html, /id="scan-canvas"/);
+  assert.match(html, /id="lock-badge"/);
+  assert.match(html, /id="btn-audio"/);
 
+  assert.match(js, /PhysicalAnchorTracker/);
   assert.match(js, /wei-dance-sbs\.mp4/);
-  assert.match(js, /SBS_FRAG/);
-  assert.match(js, /immersive-ar/);
-  assert.match(js, /requestHitTestSource/);
-  assert.match(js, /placeInXr/);
-  assert.match(js, /anchor\.position\.copy\(point\)/);
-  assert.match(js, /getViewerPose\(xrRefSpace\)/);
+  assert.match(js, /lockWithGray/);
+  assert.match(js, /pointToAnchorWorld/);
+  assert.match(js, /enterScanning\('原物理位置已丢失/);
 
-  // Rejected tracking-card scheme and fake floor-stability anchoring must not come back
-  assert.doesNotMatch(js, /wei-card\.mind|mindar-image|VisualPlaneScanner|TextureStability|raycastFloorPlane/);
-  assert.doesNotMatch(js, /GLTFLoader|wei-dancer\.glb/);
+  // Must not contain the failed forced 2s fallback placement or card/GLB dependencies
+  assert.doesNotMatch(js, /SCAN_TIMEOUT_MS|shouldTimeoutPlace|raycastFloorPlane|VisualPlaneScanner/);
+  assert.doesNotMatch(js, /wei-card\.mind|mindar-image|GLTFLoader|wei-dancer\.glb/);
   assert.doesNotMatch(html, /ar-card-wei-dance/);
 });
 

@@ -1,25 +1,25 @@
 import * as THREE from 'three';
+import { computeRealCameraFov } from './ar/worldCameraTracker.js';
+import { PhysicalAnchorTracker } from './ar/physicalAnchorTracker.js';
 
 const VIDEO_URL = './videos/wei-dance-sbs.mp4';
-const SUBJECT_HEIGHT = 1.6; // meters in WebXR world space
+const SUBJECT_HEIGHT = 1.5; // World units of hologram figure height
 
 const camEl = document.getElementById('cam');
+const scanCanvas = document.getElementById('scan-canvas');
+const fallbackGrid = document.getElementById('fallback-grid');
 const glHost = document.getElementById('gl');
 const spinnerEl = document.getElementById('spinner');
+const lockBadge = document.getElementById('lock-badge');
+const lockText = document.getElementById('lock-text');
 const btnAudio = document.getElementById('btn-audio');
-const xrCta = document.getElementById('xr-cta');
-const btnStartXr = document.getElementById('btn-start-xr');
-const guideCard = document.getElementById('guide-card');
-const guideTitle = document.getElementById('guide-title');
-const guideDesc = document.getElementById('guide-desc');
-const btnMini = document.getElementById('btn-mini');
-const btnChrome = document.getElementById('btn-chrome');
-const btnCopyLink = document.getElementById('btn-copy-link');
+const btnRescan = document.getElementById('btn-rescan');
+const btnXr = document.getElementById('btn-xr');
+const scanHud = document.getElementById('scan-hud');
+const scanTitle = document.getElementById('scan-title');
+const scanFill = document.getElementById('scan-fill');
+const scanSub = document.getElementById('scan-sub');
 const hintEl = document.getElementById('hint');
-const miniModal = document.getElementById('mini-modal');
-const miniQrImg = document.getElementById('mini-qr-img');
-const miniQrMissing = document.getElementById('mini-qr-missing');
-const btnCloseMini = document.getElementById('btn-close-mini');
 
 const xrOverlay = document.getElementById('xr-overlay');
 const xrStatus = document.getElementById('xr-status');
@@ -41,7 +41,7 @@ function showHint(msg, ms = 2400) {
 }
 
 // ============================================================================
-// 1. SBS Alpha-Split Hologram Video Texture & Shaders
+// 1. SBS Alpha-Split Hologram Video & Shaders
 // ============================================================================
 const danceVideo = document.createElement('video');
 danceVideo.crossOrigin = 'anonymous';
@@ -130,10 +130,13 @@ const SHADOW_FRAG = /* glsl */ `
 `;
 
 // ============================================================================
-// 2. Three Scene (WebXR mode reuses same scene with renderer.xr camera control)
+// 2. Scene & Hologram Anchor (camera at origin; anchor placed on ray of tracked pixel)
 // ============================================================================
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.05, 60);
+const w0 = window.innerWidth, h0 = window.innerHeight;
+const camera = new THREE.PerspectiveCamera(computeRealCameraFov(w0, h0), w0 / h0, 0.05, 60);
+camera.position.set(0, 0, 0);
+camera.quaternion.identity();
 
 const renderer = new THREE.WebGLRenderer({
   alpha: true,
@@ -141,13 +144,13 @@ const renderer = new THREE.WebGLRenderer({
   powerPreference: 'high-performance',
 });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowPower ? 1.25 : 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setSize(w0, h0);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;';
 glHost.appendChild(renderer.domElement);
 
 const anchor = new THREE.Group();
-anchor.visible = false;
+anchor.visible = true;
 scene.add(anchor);
 
 const figurePivot = new THREE.Group();
@@ -171,17 +174,15 @@ const subjectMesh = new THREE.Mesh(
 subjectMesh.renderOrder = 3;
 figurePivot.add(subjectMesh);
 
-const floorRing = new THREE.Mesh(
-  new THREE.RingGeometry(0.38, 0.415, 64).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({
-    color: 0x38e8ff, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false,
-  })
-);
-floorRing.position.y = 0.005;
+const floorRingMat = new THREE.MeshBasicMaterial({
+  color: 0x38e8ff, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false,
+});
+const floorRing = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.375, 64).rotateX(-Math.PI / 2), floorRingMat);
+floorRing.position.y = 0.004;
 anchor.add(floorRing);
 
 const shadowMesh = new THREE.Mesh(
-  new THREE.PlaneGeometry(SUBJECT_HEIGHT * 0.75, SUBJECT_HEIGHT * 0.55).rotateX(-Math.PI / 2),
+  new THREE.PlaneGeometry(SUBJECT_HEIGHT * 0.7, SUBJECT_HEIGHT * 0.5).rotateX(-Math.PI / 2),
   new THREE.ShaderMaterial({
     uniforms: { uVideoTex: { value: videoTexture } },
     vertexShader: VERT_SRC,
@@ -191,25 +192,12 @@ const shadowMesh = new THREE.Mesh(
     side: THREE.DoubleSide,
   })
 );
-shadowMesh.position.set(0, 0.003, -SUBJECT_HEIGHT * 0.26);
+shadowMesh.position.set(0, 0.003, -SUBJECT_HEIGHT * 0.24);
 shadowMesh.renderOrder = 1;
 anchor.add(shadowMesh);
 
-// Scan reticle on real SLAM plane in WebXR
-const reticle = new THREE.Group();
-reticle.visible = false;
-scene.add(reticle);
-const reticleRing = new THREE.Mesh(
-  new THREE.RingGeometry(0.14, 0.18, 48).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({ color: 0x38e8ff, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
-);
-reticle.add(reticleRing);
-const reticleInner = new THREE.Mesh(
-  new THREE.RingGeometry(0.03, 0.05, 32).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, depthWrite: false, side: THREE.DoubleSide })
-);
-reticleInner.position.y = 0.002;
-reticle.add(reticleInner);
+// Scan reticle in 3D overlay (drawn on 2D canvas as well for crisp HUD ring)
+const scanCtx = scanCanvas.getContext('2d');
 
 function syncVideoAspect() {
   if (!danceVideo.videoWidth || !danceVideo.videoHeight) return;
@@ -221,8 +209,19 @@ function syncVideoAspect() {
   subjectMesh.geometry = new THREE.PlaneGeometry(SUBJECT_HEIGHT * aspect, SUBJECT_HEIGHT).translate(0, SUBJECT_HEIGHT / 2, 0);
 }
 
+function resizeAll() {
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.fov = computeRealCameraFov(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  scanCanvas.width = Math.round(w * dpr);
+  scanCanvas.height = Math.round(h * dpr);
+}
+
 // ============================================================================
-// 3. Video & Audio Playback
+// 3. Video & Audio
 // ============================================================================
 let videoLoaded = false;
 
@@ -243,14 +242,6 @@ async function ensureVideoPlaying() {
       await danceVideo.play().catch(() => {});
     }
   }
-}
-
-function unmuteFromGesture() {
-  if (!videoLoaded) return;
-  danceVideo.muted = false;
-  updateAudioLabels();
-  ensureVideoPlaying();
-  showHint('已开启原声音乐', 1400);
 }
 
 function toggleAudio() {
@@ -287,51 +278,267 @@ function loadDanceVideo() {
 }
 
 // ============================================================================
-// 4. Non-WebXR Preview (honest screen preview, never claims physical anchoring)
+// 4. Camera & Physical Feature Anchor State Machine
 // ============================================================================
-let previewStream = null;
-let previewMode = true;
-let previewScale = 1.0;
+const tracker = new PhysicalAnchorTracker({ cw: 112, ch: 240 });
+let cameraStream = null;
+let cameraStarting = false;
+let cameraActive = false;
 
-async function startPreviewCamera() {
-  if (xrSession || previewStream || !navigator.mediaDevices?.getUserMedia) return;
-  try {
-    previewStream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: 'environment' } },
-    });
-    camEl.srcObject = previewStream;
-    await camEl.play().catch(() => {});
-    camEl.classList.add('live');
-    document.getElementById('fallback-floor').style.display = 'none';
-  } catch {
-    // Stay on dark studio preview
+// arMode: 'scanning' | 'anchored' | 'xr'
+let arMode = 'scanning';
+let baseDepth = 2.5; // anchor depth along tracked pixel ray (meters-ish scale)
+let userScale = 1.0;
+let currentScale = 1.0;
+let curScreenX = 0.5;
+let curScreenY = 0.6;
+let targetScreenX = 0.5;
+let targetScreenY = 0.6;
+let targetDepthScale = 1;
+let curDepthScale = 1;
+let lastCvMs = 0;
+let lastCornersForDraw = [];
+let lastCandidateScreen = { x: 0.5, y: 0.62 };
+let lastScanProgress = 0;
+
+const raycaster = new THREE.Raycaster();
+const tmpNdc = new THREE.Vector2();
+const targetAnchorPos = new THREE.Vector3();
+
+function pointToAnchorWorld(screenX01, screenY01, depth, out) {
+  tmpNdc.set(screenX01 * 2 - 1, -(screenY01 * 2 - 1));
+  raycaster.setFromCamera(tmpNdc, camera);
+  return out.copy(raycaster.ray.origin).addScaledVector(raycaster.ray.direction, depth);
+}
+
+function computeBaseDepth(screenX01, screenY01) {
+  // Intersect camera ray with an assumed floor plane y = -1.25 below camera origin for natural perspective scale
+  pointToAnchorWorld(screenX01, screenY01, 1, targetAnchorPos);
+  const dir = targetAnchorPos.clone().normalize();
+  if (dir.y < -0.06) {
+    const t = -1.25 / dir.y;
+    if (t > 1.4 && t < 4.6) return t;
+  }
+  return 2.6;
+}
+
+function setBadge(mode) {
+  lockBadge.classList.toggle('anchored', mode === 'anchored');
+  if (mode === 'anchored') {
+    lockText.textContent = '已固定在实景物理位置';
+    scanHud.classList.add('hidden');
+    scanCtx.clearRect(0, 0, scanCanvas.width, scanCanvas.height);
+  } else if (mode === 'scanning') {
+    lockText.textContent = cameraActive ? '未固定 · 正在寻找物理位置' : '未固定 · 请开启相机';
+    scanHud.classList.remove('hidden');
   }
 }
 
-function stopPreviewCamera() {
-  if (previewStream) {
-    previewStream.getTracks().forEach((t) => t.stop());
-    previewStream = null;
+function enterAnchored(result) {
+  arMode = 'anchored';
+  targetScreenX = curScreenX = result.screenX;
+  targetScreenY = curScreenY = result.screenY;
+  targetDepthScale = curDepthScale = 1;
+  baseDepth = computeBaseDepth(result.screenX, result.screenY);
+  pointToAnchorWorld(curScreenX, curScreenY, baseDepth, anchor.position);
+  setBadge('anchored');
+  ensureVideoPlaying();
+  showHint(
+    result.snapped
+      ? '已吸附到附近物理特征点固定'
+      : '已固定到物理位置 · 轻点换位置 · 右上角开声',
+    2600
+  );
+}
+
+function enterScanning(hintMsg = '') {
+  arMode = 'scanning';
+  tracker.startScan();
+  setBadge('scanning');
+  scanFill.style.width = '0%';
+  if (hintMsg) showHint(hintMsg, 2800);
+}
+
+function drawScanOverlay(scanRes, nowMs) {
+  const W = scanCanvas.width, H = scanCanvas.height;
+  scanCtx.clearRect(0, 0, W, H);
+  if (!cameraActive || arMode !== 'scanning') return;
+
+  // Draw subtle feature lines & dots from REAL detected corners
+  const corners = (scanRes.corners || lastCornersForDraw).slice(0, 60).map((c) => ({
+    x: (c.x / tracker.cw) * W,
+    y: (c.y / tracker.ch) * H,
+  }));
+  scanCtx.lineWidth = Math.max(1.2, W * 0.002);
+  const maxDist = Math.min(W, H) * 0.18;
+  for (let i = 0; i < corners.length; i++) {
+    for (let j = i + 1; j < corners.length; j++) {
+      const d = Math.hypot(corners[i].x - corners[j].x, corners[i].y - corners[j].y);
+      if (d < maxDist && d > 8) {
+        scanCtx.strokeStyle = `rgba(56,232,255,${((1 - d / maxDist) * 0.28).toFixed(2)})`;
+        scanCtx.beginPath();
+        scanCtx.moveTo(corners[i].x, corners[i].y);
+        scanCtx.lineTo(corners[j].x, corners[j].y);
+        scanCtx.stroke();
+      }
+    }
   }
+  for (const p of corners) {
+    scanCtx.fillStyle = 'rgba(56,232,255,0.85)';
+    scanCtx.beginPath();
+    scanCtx.arc(p.x, p.y, Math.max(2.5, W * 0.006), 0, Math.PI * 2);
+    scanCtx.fill();
+  }
+
+  // Candidate ring at cluster position + progress arc
+  const cx = (scanRes.candidateScreen?.x ?? lastCandidateScreen.x) * W;
+  const cy = (scanRes.candidateScreen?.y ?? lastCandidateScreen.y) * H;
+  const r = Math.min(W, H) * 0.075;
+  scanCtx.strokeStyle = 'rgba(255,209,102,0.55)';
+  scanCtx.lineWidth = Math.max(2, W * 0.005);
+  scanCtx.beginPath();
+  scanCtx.arc(cx, cy, r, 0, Math.PI * 2);
+  scanCtx.stroke();
+
+  const prog = scanRes.progress ?? lastScanProgress;
+  scanCtx.strokeStyle = 'rgba(52,211,153,0.95)';
+  scanCtx.beginPath();
+  scanCtx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * prog);
+  scanCtx.stroke();
+
+  scanCtx.fillStyle = 'rgba(253,230,138,0.95)';
+  scanCtx.font = `600 ${Math.round(Math.max(11, W * 0.03))}px sans-serif`;
+  scanCtx.textAlign = 'center';
+  scanCtx.fillText('物理特征候选点', cx, cy - r - 10);
+}
+
+function tryLockAtScreen(sx, sy, { manual = true } = {}) {
+  if (!cameraActive) {
+    startCamera();
+    return;
+  }
+  const okCapture = tracker.captureFromVideo(camEl, window.innerWidth, window.innerHeight);
+  if (!okCapture) {
+    showHint('相机画面尚未就绪，请稍后再试', 1800);
+    return;
+  }
+  const res = tracker.lockWithGray(tracker.gray, manual ? sx : null, manual ? sy : null, performance.now());
+  if (res.ok) {
+    enterAnchored(res);
+  } else if (manual) {
+    showHint('该位置缺少可跟踪的物理纹理，未做固定 · 请对准有纹理的桌面/地面', 2800);
+  }
+}
+
+function processVisionTick(nowMs) {
+  if (!cameraActive || xrSession) return;
+  if (nowMs - lastCvMs < 45) return; // ~22Hz CV cadence; render loop runs at full FPS
+  lastCvMs = nowMs;
+
+  const ok = tracker.captureFromVideo(camEl, window.innerWidth, window.innerHeight);
+  if (!ok) return;
+
+  if (arMode === 'scanning') {
+    const res = tracker.updateScanWithGray(tracker.gray, performance.now());
+    lastCornersForDraw = res.corners;
+    lastCandidateScreen = res.candidateScreen;
+    lastScanProgress = res.progress;
+    scanFill.style.width = `${Math.round(res.progress * 100)}%`;
+
+    if (res.featureCount < 10) {
+      scanTitle.textContent = '未找到可固定的物理纹理';
+      scanSub.textContent = '当前画面偏空白（如白墙/纯色面）· 对准有纹理的桌面或地面移动';
+    } else if (res.progress < 0.45) {
+      scanTitle.textContent = '正在扫描物理特征点…';
+      scanSub.textContent = `已识别 ${res.featureCount} 个纹理特征 · 正在验证跟踪稳定性`;
+    } else {
+      scanTitle.textContent = '物理位置跟踪稳定，即将固定…';
+      scanSub.textContent = '即将自动固定在实景特征上 · 也可直接轻点屏幕选点';
+    }
+
+    drawScanOverlay(res, nowMs);
+
+    if (res.ready) {
+      const lockRes = tracker.lockWithGray(tracker.gray, null, null, performance.now());
+      if (lockRes.ok) enterAnchored(lockRes);
+    }
+  } else if (arMode === 'anchored') {
+    const res = tracker.updateAnchorWithGray(tracker.gray, performance.now());
+    if (res.state === 'lost') {
+      enterScanning('原物理位置已丢失，未保持固定 · 正在重新寻找物理位置');
+    } else {
+      targetScreenX = res.screenX;
+      targetScreenY = res.screenY;
+      targetDepthScale = res.depthScale;
+      if (res.degraded) {
+        lockText.textContent = '特征点遮挡中 · 尝试保持跟踪…';
+      } else {
+        lockText.textContent = `已固定在实景物理位置`;
+      }
+    }
+  }
+}
+
+async function startCamera() {
+  if (cameraActive || cameraStarting) return true;
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setBadge('scanning');
+    scanTitle.textContent = '当前环境不支持摄像头';
+    scanSub.textContent = '请在支持摄像头访问的浏览器或微信中通过 HTTPS 打开';
+    fallbackGrid.classList.add('show');
+    lockText.textContent = '预览模式 · 无摄像头';
+    return false;
+  }
+
+  cameraStarting = true;
+  const attempts = [
+    { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } },
+    { audio: false, video: { facingMode: 'environment' } },
+    { audio: false, video: true },
+  ];
+  let nextStream = null, lastErr = '';
+  for (const c of attempts) {
+    try {
+      nextStream = await navigator.mediaDevices.getUserMedia(c);
+      break;
+    } catch (err) {
+      lastErr = err?.name || '';
+      if (lastErr === 'NotAllowedError' || lastErr === 'PermissionDeniedError') break;
+    }
+  }
+  cameraStarting = false;
+
+  if (!nextStream) {
+    fallbackGrid.classList.add('show');
+    setBadge('scanning');
+    lockText.textContent = '未固定 · 待开启相机';
+    scanTitle.textContent = '相机未授权或未开启';
+    scanSub.textContent = '轻点屏幕授权摄像头后，全息视频将在实景中展示';
+    return false;
+  }
+
+  cameraStream = nextStream;
+  camEl.srcObject = cameraStream;
+  try { await camEl.play(); } catch {}
+  cameraActive = true;
+  camEl.classList.add('live');
+  fallbackGrid.classList.remove('show');
+  enterScanning();
+  return true;
+}
+
+function stopCamera() {
+  if (cameraStream) {
+    cameraStream.getTracks().forEach((t) => t.stop());
+    cameraStream = null;
+  }
+  cameraActive = false;
   camEl.srcObject = null;
   camEl.classList.remove('live');
-  document.getElementById('fallback-floor').style.display = '';
-}
-
-function placePreviewAnchor() {
-  previewMode = true;
-  camera.position.set(0, 1.25, 1.4);
-  camera.lookAt(0, 0.78, -1.6);
-  camera.updateMatrixWorld();
-  anchor.position.set(0, 0, -1.6);
-  anchor.scale.setScalar(previewScale);
-  figurePivot.rotation.y = 0;
-  anchor.visible = true;
 }
 
 // ============================================================================
-// 5. True Markerless SLAM AR via WebXR (ARCore browsers, e.g. Android Chrome)
+// 5. Optional Native WebXR SLAM (only offered on supporting browsers, e.g. Chrome)
 // ============================================================================
 let xrSession = null;
 let xrHitSource = null;
@@ -342,94 +549,89 @@ let xrLastHitPos = null;
 let xrLastHitTime = 0;
 let xrFirstHitSeenTime = null;
 let xrViewerMatrix = new THREE.Matrix4();
-let xrCameraPos = new THREE.Vector3();
-let currentXrYaw = 0;
+let xrCamPos = new THREE.Vector3();
+let xrYaw = 0;
 
 async function detectWebXr() {
   if (!navigator.xr?.isSessionSupported) return false;
-  try {
-    return await navigator.xr.isSessionSupported('immersive-ar');
-  } catch {
-    return false;
-  }
+  try { return await navigator.xr.isSessionSupported('immersive-ar'); } catch { return false; }
 }
 
-function computeXrDefaultPoint(viewerMatrix) {
-  const m = viewerMatrix.elements;
+function computeXrDefaultPoint() {
+  const m = xrViewerMatrix.elements;
   const px = m[12], py = m[13], pz = m[14];
   let fx = -m[8], fz = -m[10];
   const len = Math.hypot(fx, fz);
   if (len > 1e-6) { fx /= len; fz /= len; } else { fx = 0; fz = -1; }
-  const dist = 2.2;
-  return new THREE.Vector3(px + fx * dist, py - 1.35, pz + fz * dist);
+  return new THREE.Vector3(px + fx * 2.2, py - 1.35, pz + fz * 2.2);
 }
 
 function placeInXr(point) {
   anchor.position.copy(point);
   const xrCam = renderer.xr.getCamera();
-  xrCam.getWorldPosition(xrCameraPos);
-  currentXrYaw = Math.atan2(xrCameraPos.x - point.x, xrCameraPos.z - point.z);
-  figurePivot.rotation.y = currentXrYaw;
-  anchor.scale.setScalar(1.0);
+  xrCam.getWorldPosition(xrCamPos);
+  xrYaw = Math.atan2(xrCamPos.x - point.x, xrCamPos.z - point.z);
+  figurePivot.rotation.y = xrYaw;
+  anchor.scale.setScalar(1);
   anchor.visible = true;
-  reticle.visible = false;
   xrPlaced = true;
-  xrStatus.textContent = '已 6DoF 固定在真实空间 · 可走近绕行观看';
+  xrStatus.textContent = '已 6DoF 固定在真实平面空间 · 可走近绕行';
   ensureVideoPlaying();
-  unmuteFromGesture();
 }
 
 function resetXrPlacement() {
   xrPlaced = false;
   xrLastHitPos = null;
   xrFirstHitSeenTime = null;
-  xrScanStart = performance.now();
-  anchor.visible = false;
-  xrStatus.textContent = '移动手机扫描地面/桌面… 对准即可自动固定，轻点立即放置';
+  xrScanStart = 0;
+  xrStatus.textContent = '移动手机扫描地面/桌面… 轻点屏幕立即放置';
 }
 
 async function startWebXr() {
   if (xrSession || !navigator.xr) return;
-  btnStartXr.disabled = true;
   try {
-    stopPreviewCamera();
-    guideCard.classList.add('hidden');
-    xrCta.classList.add('hidden');
-    document.getElementById('preview-banner').style.display = 'none';
+    stopCamera();
+    scanHud.classList.add('hidden');
+    scanCtx.clearRect(0, 0, scanCanvas.width, scanCanvas.height);
+    lockBadge.style.display = 'none';
+    document.getElementById('top-bar').style.display = 'none';
 
     const session = await navigator.xr.requestSession('immersive-ar', {
       optionalFeatures: ['hit-test', 'local-floor', 'dom-overlay'],
       domOverlay: { root: xrOverlay },
     });
-
     xrSession = session;
+    arMode = 'xr';
     renderer.xr.enabled = true;
     renderer.xr.setReferenceSpaceType('local');
     await renderer.xr.setSession(session);
     xrRefSpace = await session.requestReferenceSpace('local');
-
-    xrHitSource = null;
     try {
       const viewerSpace = await session.requestReferenceSpace('viewer');
-      if (session.requestHitTestSource) {
-        xrHitSource = await session.requestHitTestSource({ space: viewerSpace });
-      }
-    } catch {
-      xrHitSource = null;
-    }
+      xrHitSource = await session.requestHitTestSource({ space: viewerSpace });
+    } catch { xrHitSource = null; }
+
+    // Dedicated scan reticle in world space for XR
+    const xrReticle = new THREE.Group();
+    const rr = new THREE.Mesh(
+      new THREE.RingGeometry(0.13, 0.17, 48).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x38e8ff, transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false })
+    );
+    xrReticle.add(rr);
+    xrReticle.matrixAutoUpdate = false;
+    xrReticle.visible = false;
+    scene.add(xrReticle);
 
     xrOverlay.classList.add('active');
-    reticle.matrixAutoUpdate = false;
     resetXrPlacement();
     ensureVideoPlaying();
 
     session.addEventListener('select', () => {
       if (xrPlaced) return;
-      if (reticle.visible) {
-        placeInXr(new THREE.Vector3().setFromMatrixPosition(reticle.matrix));
-      } else {
-        placeInXr(computeXrDefaultPoint(xrViewerMatrix));
-      }
+      if (xrReticle.visible) {
+        const p = new THREE.Vector3().setFromMatrixPosition(xrReticle.matrix);
+        placeInXr(p);
+      } else placeInXr(computeXrDefaultPoint());
     });
 
     session.addEventListener('end', () => {
@@ -438,16 +640,16 @@ async function startWebXr() {
       xrSession = null;
       xrPlaced = false;
       renderer.xr.enabled = false;
-      reticle.matrixAutoUpdate = true;
-      reticle.visible = false;
-      xrOverlay.classList.remove('active');
       renderer.setAnimationLoop(null);
-      previewMode = true;
-      placePreviewAnchor();
-      document.getElementById('preview-banner').style.display = '';
-      refreshEntryCards(window.__xrSupported === true);
-      startPreviewCamera();
-      requestAnimationFrame(animatePreview);
+      xrOverlay.classList.remove('active');
+      xrReticle.visible = false;
+      scene.remove(xrReticle);
+      figurePivot.rotation.y = 0;
+      anchor.scale.setScalar(userScale);
+      lockBadge.style.display = '';
+      document.getElementById('top-bar').style.display = '';
+      startCamera();
+      requestAnimationFrame(animate);
     });
 
     renderer.setAnimationLoop((time, frame) => {
@@ -458,233 +660,205 @@ async function startWebXr() {
       if (!xrScanStart) xrScanStart = time;
 
       if (!xrPlaced) {
-        let hasHitNow = false;
+        let hitNow = false;
         if (xrHitSource) {
           const results = frame.getHitTestResults(xrHitSource);
           const pose = results.length ? results[0].getPose(xrRefSpace) : null;
           if (pose) {
-            hasHitNow = true;
-            reticle.visible = true;
-            reticle.matrix.fromArray(pose.transform.matrix);
+            hitNow = true;
+            xrReticle.visible = true;
+            xrReticle.matrix.fromArray(pose.transform.matrix);
             if (!xrLastHitPos) xrLastHitPos = new THREE.Vector3();
-            xrLastHitPos.setFromMatrixPosition(reticle.matrix);
+            xrLastHitPos.setFromMatrixPosition(xrReticle.matrix);
             xrLastHitTime = time;
             if (xrFirstHitSeenTime === null) xrFirstHitSeenTime = time;
           }
         }
-        if (!hasHitNow) {
-          reticle.visible = false;
-          xrFirstHitSeenTime = null;
-        }
+        if (!hitNow) { xrReticle.visible = false; xrFirstHitSeenTime = null; }
 
-        // Place on a real detected plane quickly, or fallback to SLAM viewer-pose point within 2s
-        const stableHit = xrFirstHitSeenTime !== null && time - xrFirstHitSeenTime >= 350;
-        const timedOut = time - xrScanStart >= 2000;
-        if (stableHit && xrLastHitPos) {
+        if (xrFirstHitSeenTime !== null && time - xrFirstHitSeenTime >= 350 && xrLastHitPos) {
           placeInXr(xrLastHitPos.clone());
-        } else if (timedOut) {
-          if (xrLastHitPos && time - xrLastHitTime < 800) {
-            placeInXr(xrLastHitPos.clone());
-          } else {
-            placeInXr(computeXrDefaultPoint(xrViewerMatrix));
-          }
+          xrReticle.visible = false;
+        } else if (time - xrScanStart >= 2000) {
+          placeInXr(xrLastHitPos && time - xrLastHitTime < 800 ? xrLastHitPos.clone() : computeXrDefaultPoint());
+          xrReticle.visible = false;
         }
       } else {
         anchor.visible = true;
         const xrCam = renderer.xr.getCamera();
-        xrCam.getWorldPosition(xrCameraPos);
-        const desiredYaw = Math.atan2(
-          xrCameraPos.x - anchor.position.x,
-          xrCameraPos.z - anchor.position.z
-        );
-        let dy = desiredYaw - currentXrYaw;
+        xrCam.getWorldPosition(xrCamPos);
+        const desired = Math.atan2(xrCamPos.x - anchor.position.x, xrCamPos.z - anchor.position.z);
+        let dy = desired - xrYaw;
         while (dy > Math.PI) dy -= Math.PI * 2;
         while (dy < -Math.PI) dy += Math.PI * 2;
-        currentXrYaw += dy * 0.12;
-        figurePivot.rotation.y = currentXrYaw;
+        xrYaw += dy * 0.12;
+        figurePivot.rotation.y = xrYaw;
       }
-
       renderer.render(scene, camera);
     });
   } catch (err) {
-    btnStartXr.disabled = false;
     xrSession = null;
+    arMode = 'scanning';
     renderer.setAnimationLoop(null);
     renderer.xr.enabled = false;
     xrOverlay.classList.remove('active');
-    previewMode = true;
-    placePreviewAnchor();
-    document.getElementById('preview-banner').style.display = '';
-    refreshEntryCards(window.__xrSupported === true);
-    startPreviewCamera();
-    requestAnimationFrame(animatePreview);
-    showHint('未能开启 WebXR 空间会话：' + (err?.message || '设备不支持或被拒绝'), 3600);
+    lockBadge.style.display = '';
+    document.getElementById('top-bar').style.display = '';
+    showHint('WebXR SLAM 不可用：' + (err?.message || '设备不支持'), 3200);
+    startCamera();
+    requestAnimationFrame(animate);
   }
 }
 
 // ============================================================================
-// 6. Entry Guidance, Mini Program QR Modal, Preview Loop
+// 6. Touch Gestures (tap to select physical anchor point; pinch scale; drag yaw)
 // ============================================================================
-function isWeChatUA() {
-  return /MicroMessenger/i.test(navigator.userAgent || '');
-}
-function isAndroidUA() {
-  return /Android/i.test(navigator.userAgent || '');
-}
-
-function buildChromeIntentUrl() {
-  const u = new URL(window.location.href);
-  return `intent://${u.host}${u.pathname}${u.search}#Intent;scheme=${u.protocol.replace(':', '')};package=com.android.chrome;end`;
-}
-
-function refreshEntryCards(xrSupported) {
-  window.__xrSupported = xrSupported;
-  if (xrSupported) {
-    xrCta.classList.remove('hidden');
-    guideCard.classList.add('hidden');
-    guideTitle.textContent = '支持真 6DoF 空间定位';
-  } else {
-    xrCta.classList.add('hidden');
-    guideCard.classList.remove('hidden');
-    if (isWeChatUA()) {
-      guideTitle.textContent = '微信内置网页无法做无标记空间固定';
-      guideDesc.textContent = '当前只是全息预览。想直接对着地面/桌面固定人物（无需卡片），可进入微信原生 AR 小程序；安卓也可复制链接到 Chrome 开启 WebXR AR。';
-    } else if (isAndroidUA()) {
-      guideTitle.textContent = '当前浏览器不支持 WebXR AR';
-      guideDesc.textContent = '安卓可点下方「在 Chrome 中打开」使用 ARCore 真空间定位；也可使用微信原生 AR 小程序。';
-    } else if (/iPhone|iPad|iPod/i.test(navigator.userAgent || '')) {
-      guideTitle.textContent = 'iPhone 网页端不支持无标记视频 AR';
-      guideDesc.textContent = 'iOS Safari 未开放 WebXR AR。当前为预览画面；微信内做无卡片全息空间固定请使用下方原生小程序入口。';
-    } else {
-      guideTitle.textContent = '当前浏览器不支持网页空间定位（WebXR AR）';
-      guideDesc.textContent = '当前画面仅为全息预览，未做空间固定。请用手机微信扫小程序码体验原生空间 AR，或在安卓 Chrome 中使用 WebXR AR。';
-    }
-
-    if (isAndroidUA()) {
-      btnChrome.style.display = '';
-      btnChrome.href = buildChromeIntentUrl();
-    } else {
-      btnChrome.style.display = 'none';
-    }
-  }
-}
-
-function probeMiniProgramQr() {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => resolve(true);
-    img.onerror = () => resolve(false);
-    img.src = './wei-mini-qrcode.png';
-  });
-}
-
-const clock = new THREE.Clock();
-function animatePreview() {
-  if (xrSession) return;
-  requestAnimationFrame(animatePreview);
-  const elapsed = clock.getElapsedTime();
-  anchor.visible = true;
-  floorRing.material.opacity = 0.3 + 0.12 * Math.sin(elapsed * 3.0);
-  renderer.render(scene, camera);
-}
-
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
-
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    danceVideo.pause();
-  } else {
-    ensureVideoPlaying();
-  }
-});
-
-window.addEventListener('pagehide', () => {
-  stopPreviewCamera();
-  danceVideo.pause();
-});
-
-btnAudio.addEventListener('click', toggleAudio);
-btnXrAudio.addEventListener('click', toggleAudio);
-btnStartXr.addEventListener('click', startWebXr);
-btnXrExit.addEventListener('click', () => xrSession?.end());
-btnXrRescan.addEventListener('click', resetXrPlacement);
-
-btnMini.addEventListener('click', async () => {
-  miniModal.classList.remove('hidden');
-  const exists = await probeMiniProgramQr();
-  miniQrImg.style.display = exists ? 'block' : 'none';
-  miniQrMissing.style.display = exists ? 'none' : 'block';
-  if (exists && !miniQrImg.src.endsWith('wei-mini-qrcode.png')) {
-    miniQrImg.src = './wei-mini-qrcode.png';
-  }
-});
-miniQrImg.src = './wei-mini-qrcode.png';
-miniQrImg.style.display = 'none';
-miniQrMissing.style.display = 'block';
-miniQrImg.addEventListener('load', () => {
-  miniQrImg.style.display = 'block';
-  miniQrMissing.style.display = 'none';
-});
-miniQrImg.addEventListener('error', () => {
-  miniQrImg.style.display = 'none';
-  miniQrMissing.style.display = 'block';
-});
-
-btnCloseMini.addEventListener('click', () => miniModal.classList.add('hidden'));
-miniModal.addEventListener('click', (e) => {
-  if (e.target === miniModal) miniModal.classList.add('hidden');
-});
-
-btnCopyLink.addEventListener('click', async () => {
-  const url = window.location.href;
-  try {
-    await navigator.clipboard.writeText(url);
-    showHint('链接已复制，请用系统浏览器（安卓 Chrome）打开', 3200);
-  } catch {
-    showHint('请点右上角「···」选择用浏览器打开', 3200);
-  }
-});
-
-// Preview gestures: pinch to resize hologram
-(() => {
+function bindGestures() {
+  const stage = document.getElementById('stage');
   const pointers = new Map();
-  let lastPinch = null;
-  renderer.domElement.addEventListener('pointerdown', (e) => {
+  let downPos = null, dragged = false, lastSingle = null, lastPinch = null;
+
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointers.size === 2) {
+    ensureVideoPlaying();
+    if (pointers.size === 1) {
+      downPos = { x: e.clientX, y: e.clientY };
+      dragged = false;
+      lastSingle = { x: e.clientX, y: e.clientY };
+      lastPinch = null;
+    } else if (pointers.size === 2) {
       const [a, b] = Array.from(pointers.values());
       lastPinch = Math.hypot(a.x - b.x, a.y - b.y);
+      dragged = true;
     }
   });
-  renderer.domElement.addEventListener('pointermove', (e) => {
+
+  stage.addEventListener('pointermove', (e) => {
     if (!pointers.has(e.pointerId)) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointers.size === 2 && lastPinch && previewMode) {
+    if (pointers.size === 1 && lastSingle) {
+      const dx = e.clientX - lastSingle.x;
+      lastSingle = { x: e.clientX, y: e.clientY };
+      if (downPos && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 12) dragged = true;
+      if (dragged && arMode === 'anchored' && !xrSession) {
+        figurePivot.rotation.y = THREE.MathUtils.clamp(figurePivot.rotation.y + dx * 0.008, -1.0, 1.0);
+      }
+    } else if (pointers.size === 2) {
       const [a, b] = Array.from(pointers.values());
       const d = Math.hypot(a.x - b.x, a.y - b.y);
-      previewScale = THREE.MathUtils.clamp(previewScale * (d / lastPinch), 0.5, 2.2);
-      anchor.scale.setScalar(previewScale);
+      if (lastPinch && d > 10 && !xrSession) {
+        userScale = THREE.MathUtils.clamp(userScale * (d / lastPinch), 0.45, 2.4);
+      }
       lastPinch = d;
     }
   });
-  const up = (e) => {
-    pointers.delete(e.pointerId);
-    if (pointers.size < 2) lastPinch = null;
-  };
-  renderer.domElement.addEventListener('pointerup', up);
-  renderer.domElement.addEventListener('pointercancel', up);
-})();
 
-(async function bootstrap() {
-  updateAudioLabels();
-  loadDanceVideo();
-  placePreviewAnchor();
-  requestAnimationFrame(animatePreview);
-  const xrOk = await detectWebXr();
-  refreshEntryCards(xrOk);
-  if (!xrOk) startPreviewCamera();
-})();
+  const onUp = (e) => {
+    const isTap = pointers.size === 1 && !dragged && arMode !== 'xr';
+    pointers.delete(e.pointerId);
+    if (isTap) {
+      if (!cameraActive) {
+        startCamera();
+      } else {
+        const sx = Math.min(0.96, Math.max(0.04, e.clientX / window.innerWidth));
+        const sy = Math.min(0.94, Math.max(0.06, e.clientY / window.innerHeight));
+        tryLockAtScreen(sx, sy, { manual: true });
+      }
+    }
+    if (pointers.size === 1) lastSingle = Array.from(pointers.values())[0];
+    else { lastSingle = null; lastPinch = null; downPos = null; }
+  };
+  stage.addEventListener('pointerup', onUp);
+  stage.addEventListener('pointercancel', onUp);
+
+  btnAudio.addEventListener('click', (e) => { e.stopPropagation(); toggleAudio(); });
+  btnXrAudio.addEventListener('click', (e) => { e.stopPropagation(); toggleAudio(); });
+  btnRescan.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!cameraActive) startCamera();
+    else enterScanning('已重新进入物理位置扫描');
+  });
+  btnXr.addEventListener('click', (e) => { e.stopPropagation(); startWebXr(); });
+  btnXrExit.addEventListener('click', () => xrSession?.end());
+  btnXrRescan.addEventListener('click', resetXrPlacement);
+}
+
+// ============================================================================
+// 7. Render Loop & Bootstrap
+// ============================================================================
+const clock = new THREE.Clock();
+
+function animate() {
+  if (xrSession) return;
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const elapsed = clock.elapsedTime;
+  const nowMs = performance.now();
+
+  processVisionTick(nowMs);
+
+  if (arMode === 'anchored') {
+    pointToAnchorWorld(targetScreenX, targetScreenY, baseDepth * targetDepthScale, targetAnchorPos);
+    const alpha = 1 - Math.exp(-dt * 26);
+    anchor.position.lerp(targetAnchorPos, alpha);
+    curDepthScale += (targetDepthScale - curDepthScale) * alpha;
+    currentScale += (userScale - currentScale) * (1 - Math.exp(-dt * 14));
+    anchor.scale.setScalar(currentScale);
+    floorRingMat.opacity = 0.34 + 0.12 * Math.sin(elapsed * 3.4);
+  } else {
+    // Unanchored floating hologram in scene (explicitly labeled 未固定)
+    pointToAnchorWorld(0.5, 0.58, 2.5, targetAnchorPos);
+    const alpha = 1 - Math.exp(-dt * 5);
+    anchor.position.lerp(targetAnchorPos, alpha);
+    currentScale += (userScale * 0.92 - currentScale) * alpha;
+    anchor.scale.setScalar(currentScale);
+    floorRingMat.opacity = 0.14 + 0.06 * Math.sin(elapsed * 2.2);
+  }
+
+  renderer.render(scene, camera);
+
+  // Expose state for automated verification / diagnostics
+  const anchorNdc = anchor.visible ? anchor.position.clone().project(camera) : null;
+  window.__WEI_ANCHOR_STATE__ = {
+    arMode,
+    cameraActive,
+    anchorVisible: anchor.visible,
+    screenNdc: anchorNdc ? [Number(anchorNdc.x.toFixed(4)), Number(anchorNdc.y.toFixed(4))] : null,
+    userScale: Number(userScale.toFixed(3)),
+    trackerState: tracker.state,
+    trackedCount: tracker.lastFeatureCount,
+  };
+}
+
+window.addEventListener('resize', resizeAll);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) danceVideo.pause();
+  else {
+    ensureVideoPlaying();
+    if (cameraActive && camEl.paused) camEl.play().catch(() => {});
+  }
+});
+window.addEventListener('pagehide', () => {
+  stopCamera();
+  danceVideo.pause();
+});
+
+window.__WEI_DEBUG__ = { tracker, anchor, camera };
+
+resizeAll();
+bindGestures();
+updateAudioLabels();
+loadDanceVideo();
+placeInitialAnchor();
+requestAnimationFrame(animate);
+startCamera();
+detectWebXr().then((ok) => {
+  if (ok) btnXr.classList.remove('hidden');
+});
+
+function placeInitialAnchor() {
+  pointToAnchorWorld(0.5, 0.58, 2.5, anchor.position);
+  anchor.scale.setScalar(userScale * 0.92);
+  setBadge('scanning');
+}

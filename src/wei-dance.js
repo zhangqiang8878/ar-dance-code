@@ -1,13 +1,18 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { WorldCameraTracker, computeRealCameraFov } from './ar/worldCameraTracker.js';
 import { VisualPlaneScanner } from './ar/planeScanner.js';
-import { HorizontalHitWindow } from './ar/placement.js';
+import {
+  SCAN_TIMEOUT_MS,
+  scanProgressAt,
+  shouldTimeoutPlace,
+  computeCameraAnchorScale,
+  computeFloorHitFromCamera,
+  computeXrViewerFallbackAnchor,
+} from './ar/quickPlacement.js';
 
-const MODEL_URL = './models/wei-dancer.glb';
-const AUDIO_URL = './audio/wei-dance.m4a';
+const VIDEO_URL = './videos/wei-dance-sbs.mp4';
 const EYE_HEIGHT = 1.44;
-const BASE_SUBJECT_HEIGHT = 1.72; // Real-world scale reference (~1.72m full-body standing)
+const BASE_SUBJECT_HEIGHT = 1.62;
 
 const camEl = document.getElementById('cam');
 const scanCanvas = document.getElementById('scan-canvas');
@@ -52,127 +57,115 @@ function hideHint() {
 }
 
 // ============================================================================
-// 1. 3D Skeleton Dancer Model (Wei Zong GLB, baked FlowHMR motion)
+// 1. Side-by-Side Alpha-Split Video Texture & Hologram Shaders
 // ============================================================================
-const dancerRoot = new THREE.Group();
-let dancerModel = null;
-let mixer = null;
-let danceAction = null;
-let clipDuration = 10;
-let modelReady = false;
-let danceTime = 0;
+const danceVideo = document.createElement('video');
+danceVideo.crossOrigin = 'anonymous';
+danceVideo.loop = true;
+danceVideo.muted = true;
+danceVideo.playsInline = true;
+danceVideo.setAttribute('playsinline', '');
+danceVideo.setAttribute('webkit-playsinline', '');
+danceVideo.preload = 'auto';
+danceVideo.style.cssText =
+  'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.001;pointer-events:none;z-index:-1;';
+document.body.appendChild(danceVideo);
 
-function loadDancerModel() {
-  return new Promise((resolve) => {
-    const loader = new GLTFLoader();
-    loader.load(
-      MODEL_URL,
-      (gltf) => {
-        const model = gltf.scene;
-        model.traverse((obj) => {
-          if (!obj.isMesh) return;
-          obj.frustumCulled = false;
-          obj.castShadow = false;
-          obj.receiveShadow = false;
-        });
+const videoTexture = new THREE.VideoTexture(danceVideo);
+videoTexture.minFilter = THREE.LinearFilter;
+videoTexture.magFilter = THREE.LinearFilter;
+videoTexture.colorSpace = THREE.SRGBColorSpace;
+videoTexture.generateMipmaps = false;
 
-        const clip =
-          gltf.animations.find((a) => a.name === 'WeiDance') || gltf.animations[0];
-        if (!clip) {
-          spinnerEl.classList.add('hide');
-          showHint('3D 人物模型缺少舞蹈动画，请刷新重试', 4200);
-          resolve(false);
-          return;
-        }
-        clipDuration = clip.duration || 10;
-        mixer = new THREE.AnimationMixer(model);
-        danceAction = mixer.clipAction(clip);
-        danceAction.setLoop(THREE.LoopRepeat, Infinity);
-        danceAction.play();
-        mixer.setTime(0);
-        model.updateMatrixWorld(true);
-
-        const bounds = new THREE.Box3().setFromObject(model);
-        const rawHeight = Math.max(0.5, bounds.max.y - bounds.min.y);
-        const scale = BASE_SUBJECT_HEIGHT / rawHeight;
-        model.scale.setScalar(scale);
-        model.position.y = -bounds.min.y * scale;
-        dancerRoot.add(model);
-        dancerModel = model;
-        modelReady = true;
-        spinnerEl.classList.add('hide');
-        resolve(true);
-      },
-      undefined,
-      () => {
-        spinnerEl.classList.add('hide');
-        showHint('3D 人物模型加载失败，请刷新重试', 4500);
-        resolve(false);
-      }
-    );
-  });
-}
-
-// ============================================================================
-// 2. Master Timeline & Original Audio Track
-// ============================================================================
-const danceAudio = new Audio();
-danceAudio.src = AUDIO_URL;
-danceAudio.preload = 'auto';
-danceAudio.loop = true;
-danceAudio.muted = true;
-danceAudio.playsInline = true;
-
-let audioUnlocked = false;
-
-function updateAudioButtons() {
-  const isMuted = danceAudio.muted;
-  const label = isMuted ? '🔇 开声' : '🔊 静音';
-  btnAudio.textContent = label;
-  btnXrAudio.textContent = label;
-  btnAudio.classList.toggle('accent', isMuted);
-  btnXrAudio.classList.toggle('accent', isMuted);
-}
-
-async function ensureAudioPlaying() {
-  if (danceAudio.paused) {
-    try {
-      await danceAudio.play();
-    } catch {
-      danceAudio.muted = true;
-      updateAudioButtons();
-      await danceAudio.play().catch(() => {});
-    }
+const SBS_VERTEX_SHADER = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
-}
+`;
 
-function unmuteFromGesture(showFeedback = true) {
-  danceAudio.muted = false;
-  audioUnlocked = true;
-  updateAudioButtons();
-  try {
-    danceAudio.currentTime = danceTime % clipDuration;
-  } catch {}
-  ensureAudioPlaying();
-  if (showFeedback) {
-    showHint('已开启原声音乐', 1500);
-  }
-}
+const SBS_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
 
-function toggleAudio() {
-  danceAudio.muted = !danceAudio.muted;
-  audioUnlocked = !danceAudio.muted;
-  updateAudioButtons();
-  if (!danceAudio.muted) {
-    try {
-      danceAudio.currentTime = danceTime % clipDuration;
-    } catch {}
-    ensureAudioPlaying();
+  uniform sampler2D uVideoTex;
+  uniform vec2 uTexelSize;
+  uniform float uOpacity;
+
+  varying vec2 vUv;
+
+  float sampleAlpha(vec2 uv) {
+    vec2 aUv = vec2(0.5 + clamp(uv.x, 0.003, 0.997) * 0.5, clamp(uv.y, 0.002, 0.998));
+    vec3 c = texture2D(uVideoTex, aUv).rgb;
+    return dot(c, vec3(0.299, 0.587, 0.114));
   }
-}
+
+  void main() {
+    float u = clamp(vUv.x, 0.003, 0.997);
+    vec2 rgbUv = vec2(u * 0.5, clamp(vUv.y, 0.002, 0.998));
+    vec3 rgb = texture2D(uVideoTex, rgbUv).rgb;
+
+    float a0 = sampleAlpha(vUv);
+    float a1 = sampleAlpha(vUv + vec2(uTexelSize.x, 0.0));
+    float a2 = sampleAlpha(vUv - vec2(uTexelSize.x, 0.0));
+    float a3 = sampleAlpha(vUv + vec2(0.0, uTexelSize.y));
+    float a4 = sampleAlpha(vUv - vec2(0.0, uTexelSize.y));
+    float aAvg = (a0 * 2.5 + a1 + a2 + a3 + a4) / 6.5;
+
+    float alpha = smoothstep(0.06, 0.94, aAvg);
+
+    float borderX = smoothstep(0.0, 0.012, vUv.x) * smoothstep(1.0, 0.988, vUv.x);
+    float borderTop = smoothstep(1.0, 0.988, vUv.y);
+    alpha *= borderX * borderTop * uOpacity;
+
+    if (alpha < 0.015) discard;
+
+    float footContact = mix(0.92, 1.0, smoothstep(0.0, 0.035, vUv.y));
+    rgb *= footContact;
+
+    gl_FragColor = vec4(rgb, alpha);
+  }
+`;
+
+const SHADOW_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
+
+  uniform sampler2D uVideoTex;
+  uniform float uShadowOpacity;
+
+  varying vec2 vUv;
+
+  float sampleMask(vec2 uv) {
+    if (uv.x < 0.01 || uv.x > 0.99 || uv.y < 0.01 || uv.y > 0.99) return 0.0;
+    vec2 aUv = vec2(0.5 + uv.x * 0.5, uv.y);
+    return dot(texture2D(uVideoTex, aUv).rgb, vec3(0.299, 0.587, 0.114));
+  }
+
+  void main() {
+    vec2 p = vec2(vUv.x, 1.0 - vUv.y);
+    p.x -= p.y * 0.16;
+
+    float blur = mix(0.004, 0.022, p.y);
+    float s = sampleMask(p) * 2.0;
+    s += sampleMask(p + vec2(blur, 0.0));
+    s += sampleMask(p - vec2(blur, 0.0));
+    s += sampleMask(p + vec2(0.0, blur));
+    s += sampleMask(p - vec2(0.0, blur));
+    s += sampleMask(p + vec2(blur, blur) * 0.7);
+    s += sampleMask(p - vec2(blur, blur) * 0.7);
+    s += sampleMask(p + vec2(blur, -blur) * 0.7);
+    s += sampleMask(p - vec2(blur, -blur) * 0.7);
+    s /= 10.0;
+
+    float fade = (1.0 - smoothstep(0.18, 0.98, p.y)) * smoothstep(0.0, 0.05, p.y);
+    float alpha = smoothstep(0.08, 0.85, s) * fade * uShadowOpacity;
+    if (alpha < 0.005) discard;
+    gl_FragColor = vec4(0.02, 0.03, 0.06, alpha);
+  }
+`;
 
 // ============================================================================
-// 3. Unified 3D World Scene (y = 0 physical plane, camera at eye height)
+// 2. Unified 3D World Scene (y = 0 floor plane in camera world coordinates)
 // ============================================================================
 const scene = new THREE.Scene();
 const w0 = glHost.clientWidth || window.innerWidth;
@@ -188,24 +181,10 @@ const renderer = new THREE.WebGLRenderer({
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowPower ? 1.25 : 2));
 renderer.setSize(w0, h0);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
 renderer.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;';
 glHost.appendChild(renderer.domElement);
 
-// Lighting rig tuned for the PBR character (front key, cool fill, back rim).
-scene.add(new THREE.HemisphereLight(0xffffff, 0x51565f, 1.1));
-const keyLight = new THREE.DirectionalLight(0xffffff, 2.1);
-keyLight.position.set(2.2, 4.2, 3.4);
-scene.add(keyLight);
-const fillLight = new THREE.DirectionalLight(0xdfe8ff, 0.75);
-fillLight.position.set(-2.8, 2.6, 1.8);
-scene.add(fillLight);
-const rimLight = new THREE.DirectionalLight(0xffffff, 0.9);
-rimLight.position.set(0.4, 3.0, -3.4);
-scene.add(rimLight);
-
-// --- 3D Floor Scanning Reticle (glides on real horizontal plane y = 0) ---
+// --- 3D Floor Scanning Reticle FX (purely visual, never gates placement) ---
 const reticle = new THREE.Group();
 reticle.visible = false;
 scene.add(reticle);
@@ -245,22 +224,28 @@ const reticleGrid = new THREE.Mesh(
   })
 );
 reticleGrid.position.y = 0.003;
-reticle.add(reticleOuter, reticleInner, reticleGrid);
 
-// --- Subtle Desktop Fallback Floor Grid (shown ONLY when camera is unavailable) ---
+const reticleDisc = new THREE.GridHelper(1.3, 12, 0x38e8ff, 0x1d6f8c);
+reticleDisc.position.y = 0.002;
+reticleDisc.material.transparent = true;
+reticleDisc.material.opacity = 0.22;
+reticleDisc.material.depthWrite = false;
+
+reticle.add(reticleOuter, reticleInner, reticleGrid, reticleDisc);
+
+// --- Desktop Fallback Floor Grid (camera unavailable) ---
 const fallbackFloor = new THREE.GridHelper(10, 20, 0x38e8ff, 0x1e293b);
 fallbackFloor.material.opacity = 0.28;
 fallbackFloor.material.transparent = true;
 fallbackFloor.visible = false;
 scene.add(fallbackFloor);
 
-// --- Fixed World-Space Anchor on Real Horizontal Plane y = 0 ---
+// --- World-Space Anchor: fixed position on the ground once placed ---
 const anchor = new THREE.Group();
 anchor.position.set(0, 0, -2.3);
 anchor.visible = false;
 scene.add(anchor);
 
-// Soft elliptical ambient contact shadow right beneath his sneakers
 const aoCanvas = document.createElement('canvas');
 aoCanvas.width = 128;
 aoCanvas.height = 128;
@@ -273,7 +258,7 @@ aoCtx.fillStyle = aoGrad;
 aoCtx.fillRect(0, 0, 128, 128);
 
 const contactShadow = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.82, 0.5),
+  new THREE.PlaneGeometry(0.95, 0.55),
   new THREE.MeshBasicMaterial({
     map: new THREE.CanvasTexture(aoCanvas),
     transparent: true,
@@ -284,7 +269,6 @@ contactShadow.rotation.x = -Math.PI / 2;
 contactShadow.position.y = 0.002;
 anchor.add(contactShadow);
 
-// Subtle glowing 3D stage anchor ring right on y = 0 (grounds spatial placement)
 const stageRingMat = new THREE.MeshBasicMaterial({
   color: 0x38e8ff,
   transparent: true,
@@ -299,7 +283,6 @@ const stageRing = new THREE.Mesh(
 stageRing.position.y = 0.004;
 anchor.add(stageRing);
 
-// Lock ripple ring (expands & fades out once upon locking to plane)
 const rippleMat = new THREE.MeshBasicMaterial({
   color: 0x34d399,
   transparent: true,
@@ -314,15 +297,151 @@ const rippleRing = new THREE.Mesh(
 rippleRing.position.y = 0.005;
 anchor.add(rippleRing);
 
-// Rotating Y-axis sub-group holding the 3D dancer model
 const figurePivot = new THREE.Group();
-figurePivot.add(dancerRoot);
 anchor.add(figurePivot);
 
+const sbsMaterial = new THREE.ShaderMaterial({
+  uniforms: {
+    uVideoTex: { value: videoTexture },
+    uTexelSize: { value: new THREE.Vector2(1 / 560, 1 / 864) },
+    uOpacity: { value: 1.0 },
+  },
+  vertexShader: SBS_VERTEX_SHADER,
+  fragmentShader: SBS_FRAGMENT_SHADER,
+  transparent: true,
+  side: THREE.DoubleSide,
+  depthWrite: true,
+});
+
+const defaultAspect = 560 / 864;
+const subjectGeo = new THREE.PlaneGeometry(BASE_SUBJECT_HEIGHT * defaultAspect, BASE_SUBJECT_HEIGHT);
+subjectGeo.translate(0, BASE_SUBJECT_HEIGHT / 2, 0);
+const subjectMesh = new THREE.Mesh(subjectGeo, sbsMaterial);
+subjectMesh.renderOrder = 3;
+figurePivot.add(subjectMesh);
+
+const shadowMaterial = new THREE.ShaderMaterial({
+  uniforms: {
+    uVideoTex: { value: videoTexture },
+    uShadowOpacity: { value: 0.34 },
+  },
+  vertexShader: SBS_VERTEX_SHADER,
+  fragmentShader: SHADOW_FRAGMENT_SHADER,
+  transparent: true,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const castShadowGeo = new THREE.PlaneGeometry(
+  BASE_SUBJECT_HEIGHT * defaultAspect * 1.08,
+  BASE_SUBJECT_HEIGHT * 0.72
+);
+castShadowGeo.rotateX(-Math.PI / 2);
+castShadowGeo.translate(0, 0.003, -BASE_SUBJECT_HEIGHT * 0.34);
+const castShadowMesh = new THREE.Mesh(castShadowGeo, shadowMaterial);
+castShadowMesh.renderOrder = 1;
+figurePivot.add(castShadowMesh);
+
+function syncVideoAspect() {
+  if (!danceVideo.videoWidth || !danceVideo.videoHeight) return;
+  const singleW = danceVideo.videoWidth * 0.5;
+  const singleH = danceVideo.videoHeight;
+  const aspect = THREE.MathUtils.clamp(singleW / singleH, 0.35, 1.4);
+
+  sbsMaterial.uniforms.uTexelSize.value.set(1 / singleW, 1 / singleH);
+
+  const newSubGeo = new THREE.PlaneGeometry(BASE_SUBJECT_HEIGHT * aspect, BASE_SUBJECT_HEIGHT);
+  newSubGeo.translate(0, BASE_SUBJECT_HEIGHT / 2, 0);
+  subjectMesh.geometry.dispose();
+  subjectMesh.geometry = newSubGeo;
+
+  const newShGeo = new THREE.PlaneGeometry(
+    BASE_SUBJECT_HEIGHT * aspect * 1.08,
+    BASE_SUBJECT_HEIGHT * 0.72
+  );
+  newShGeo.rotateX(-Math.PI / 2);
+  newShGeo.translate(0, 0.003, -BASE_SUBJECT_HEIGHT * 0.34);
+  castShadowMesh.geometry.dispose();
+  castShadowMesh.geometry = newShGeo;
+}
+
 // ============================================================================
-// 4. Camera, Plane Scanning & Fixed World-Space Anchoring
+// 3. Video Loading & Original Soundtrack
+// ============================================================================
+let videoLoaded = false;
+let audioUnlocked = false;
+
+function updateAudioButtons() {
+  const isMuted = danceVideo.muted;
+  const label = isMuted ? '🔇 开声' : '🔊 静音';
+  btnAudio.textContent = label;
+  btnXrAudio.textContent = label;
+  btnAudio.classList.toggle('accent', isMuted);
+  btnXrAudio.classList.toggle('accent', isMuted);
+}
+
+async function ensureVideoPlaying() {
+  if (!videoLoaded) return;
+  if (danceVideo.paused) {
+    try {
+      await danceVideo.play();
+    } catch {
+      danceVideo.muted = true;
+      updateAudioButtons();
+      await danceVideo.play().catch(() => {});
+    }
+  }
+}
+
+function unmuteFromGesture(showFeedback = true) {
+  if (!videoLoaded) return;
+  danceVideo.muted = false;
+  audioUnlocked = true;
+  updateAudioButtons();
+  ensureVideoPlaying();
+  if (showFeedback) {
+    showHint('已开启原声音乐', 1500);
+  }
+}
+
+function toggleAudio() {
+  danceVideo.muted = !danceVideo.muted;
+  audioUnlocked = !danceVideo.muted;
+  updateAudioButtons();
+  ensureVideoPlaying();
+}
+
+function loadDanceVideo() {
+  return new Promise((resolve) => {
+    const onReady = () => {
+      cleanup();
+      videoLoaded = true;
+      syncVideoAspect();
+      spinnerEl.classList.add('hide');
+      ensureVideoPlaying();
+      resolve(true);
+    };
+    const onErr = () => {
+      cleanup();
+      spinnerEl.classList.add('hide');
+      showHint('舞蹈视频加载失败，请刷新重试', 4000);
+      resolve(false);
+    };
+    const cleanup = () => {
+      danceVideo.removeEventListener('loadeddata', onReady);
+      danceVideo.removeEventListener('error', onErr);
+    };
+    danceVideo.addEventListener('loadeddata', onReady);
+    danceVideo.addEventListener('error', onErr);
+    danceVideo.src = VIDEO_URL;
+    danceVideo.load();
+  });
+}
+
+// ============================================================================
+// 4. Camera, 2s Visual Scan FX & Fixed Real-World Anchor
 // ============================================================================
 const tracker = new WorldCameraTracker();
+tracker.enableRelativeHeading(true);
 const scanner = new VisualPlaneScanner({ overlayCanvas: scanCanvas });
 scanner.resize(w0, h0);
 
@@ -333,6 +452,7 @@ let imuRequested = false;
 
 // State: 'idle' | 'scanning' | 'placed' | 'studio'
 let arState = 'idle';
+let scanStartedAt = 0;
 let spawnProgress = 1;
 let rippleProgress = 1;
 let lastRadarMs = 0;
@@ -343,9 +463,7 @@ const targetAnchorPos = new THREE.Vector3(0, 0, -2.1);
 let currentScale = 0.85;
 let targetScale = 0.85;
 let currentYaw = 0;
-let targetYaw = 0;
 
-// Desktop studio fallback orbit state
 let studioOrbitYaw = 0;
 let studioOrbitPitch = 0.16;
 let studioDist = 2.85;
@@ -353,6 +471,7 @@ let studioDist = 2.85;
 function enterPlaneScan() {
   if (!cameraActive) return;
   arState = 'scanning';
+  scanStartedAt = performance.now();
   anchor.visible = false;
   reticle.visible = true;
   radarEl.classList.add('hidden');
@@ -361,15 +480,23 @@ function enterPlaneScan() {
 
   scanFill.style.width = '0%';
   scanTitle.textContent = '正在扫描平面…';
-  scanSub.textContent = '缓慢移动镜头对准桌面或地面 · 轻点也可立即固定';
+  scanSub.textContent = '2 秒内自动固定 · 轻点屏幕立即放置在实景中';
   scanHud.classList.add('show');
 
   camera.updateMatrixWorld();
-  const initialHit = tracker.raycastFloorPlane(camera, 0, -0.22, 0);
-  reticleWorldPos.set(initialHit.point.x, 0, initialHit.point.z);
+  const initialHit = computeFloorHitFromCamera(camera, { ndcY: -0.22, floorY: 0 });
+  reticleWorldPos.copy(initialHit.point);
   reticle.position.copy(reticleWorldPos);
 
-  scanner.startScan();
+  // Locked-mode optical flow keeps camera rotation tracking the real scene in both
+  // scan and placed phases, while placement itself is driven by tap or the 2s timer.
+  scanner.state = 'locked';
+  scanner.lockFlash = 0;
+  scanner.prevGray = null;
+  scanner.prevFeatures = [];
+  scanner.features = [];
+  scanner.flowDelta = { dx: 0, dy: 0 };
+  scanner.clearOverlay();
 }
 
 function placeAtWorldPoint(worldPoint, { distance = null, fromTap = false } = {}) {
@@ -386,17 +513,13 @@ function placeAtWorldPoint(worldPoint, { distance = null, fromTap = false } = {}
   const dist =
     distance ??
     Math.hypot(worldPoint.x - camera.position.x, worldPoint.z - camera.position.z);
-  // Tabletop (~1.2–1.8m) looks crisp around 0.65–0.85m; floor (~2.4–3.6m) approaches life-size
-  targetScale = THREE.MathUtils.clamp(dist * 0.4, 0.42, 1.05);
+  targetScale = computeCameraAnchorScale(dist);
   currentScale = targetScale;
 
-  // Face the viewer at placement, then stay fixed in world space so walking
-  // around (or dragging) reveals the full 360° 3D model.
   currentYaw = Math.atan2(
     camera.position.x - worldPoint.x,
     camera.position.z - worldPoint.z
   );
-  targetYaw = currentYaw;
   figurePivot.rotation.y = currentYaw;
 
   spawnProgress = 0;
@@ -405,17 +528,14 @@ function placeAtWorldPoint(worldPoint, { distance = null, fromTap = false } = {}
   fallbackFloor.visible = false;
   topBarEl.classList.add('show');
 
-  // Keep scanner in locked mode so optical flow tracks surface when IMU isn't available
   scanner.state = 'locked';
-  scanner.lockFlash = 0.85;
-  ensureAudioPlaying();
+  scanner.lockFlash = 0.55;
+  ensureVideoPlaying();
 
-  if (fromTap) {
-    showHint('已固定在平面 · 左右拖动 360° 旋转，双指缩放', 2600);
-  } else if (danceAudio.muted) {
-    showHint('人物已固定在平面 · 左右拖动旋转 360° · 轻点开启音乐', 2800);
-  } else {
-    showHint('人物已固定在平面 · 左右拖动旋转 360°', 2400);
+  if (danceVideo.muted) {
+    showHint('已固定在实景位置 · 轻点开声 · 拖动移位 · 双指缩放', 2800);
+  } else if (fromTap) {
+    showHint('已固定在点击位置 · 拖动移位 · 双指缩放', 2000);
   }
 }
 
@@ -431,15 +551,13 @@ function enterStudioFallback() {
   anchor.position.set(0, 0, 0);
   targetScale = 1.0;
   currentScale = 1.0;
-  currentYaw = 0;
-  targetYaw = 0;
   figurePivot.rotation.y = 0;
   spawnProgress = 1;
   rippleProgress = 1;
   anchor.visible = true;
   topBarEl.classList.add('show');
-  showHint('未检测到摄像头 · 已进入 3D 预览（拖动环绕 / 滚轮缩放）', 3200);
-  ensureAudioPlaying();
+  showHint('未检测到摄像头 · 已进入 3D 预览（拖动旋转 / 滚轮缩放）', 3200);
+  ensureVideoPlaying();
 }
 
 async function startCamera() {
@@ -482,7 +600,7 @@ async function startCamera() {
     if (lastErrName === 'NotFoundError' || lastErrName === 'DevicesNotFoundError') {
       enterStudioFallback();
     } else {
-      showHint('轻点屏幕开启相机扫描平面');
+      showHint('轻点屏幕开启相机与平面扫描');
     }
     return false;
   }
@@ -517,13 +635,17 @@ function stopCamera() {
 }
 
 // ============================================================================
-// 5. Optional True 6DoF WebXR Mode (Android ARCore Chrome)
+// 5. Optional WebXR 6DoF Mode (2s timeout fallback, non-required hit-test)
 // ============================================================================
 let xrSession = null;
 let xrHitSource = null;
 let xrRefSpace = null;
 let xrPlaced = false;
-const xrHits = new HorizontalHitWindow();
+let xrScanStartMs = null;
+let xrLastHitPos = null;
+let xrLastHitMs = 0;
+const xrLastViewerMatrix = new THREE.Matrix4();
+const xrCamWorldTmp = new THREE.Vector3();
 
 async function detectWebXrSupport() {
   if (!navigator.xr || !navigator.xr.isSessionSupported) return;
@@ -537,27 +659,29 @@ async function detectWebXrSupport() {
 
 function resetXrPlacement() {
   xrPlaced = false;
-  xrHits.reset();
+  xrScanStartMs = null;
+  xrLastHitPos = null;
+  xrLastHitMs = 0;
   anchor.visible = false;
   reticle.visible = false;
-  xrStatus.textContent = '移动手机扫描真实桌面或地面…';
+  xrStatus.textContent = '扫描平面中… 2 秒内自动固定，轻点立即放置';
 }
 
 function placeInXr(p) {
   const xrCam = renderer.xr.getCamera();
+  xrCam.getWorldPosition(xrCamWorldTmp);
   anchor.position.copy(p);
-  const dist = Math.hypot(p.x - xrCam.position.x, p.z - xrCam.position.z);
-  targetScale = THREE.MathUtils.clamp(dist * 0.42, 0.35, 1.0);
+  const dist = Math.hypot(p.x - xrCamWorldTmp.x, p.z - xrCamWorldTmp.z);
+  targetScale = computeCameraAnchorScale(dist, { factor: 0.42, min: 0.35, max: 1.0 });
   currentScale = targetScale;
   anchor.scale.setScalar(currentScale);
-  const faceYaw = Math.atan2(xrCam.position.x - p.x, xrCam.position.z - p.z);
-  currentYaw = faceYaw;
-  targetYaw = faceYaw;
-  figurePivot.rotation.y = faceYaw;
+  currentYaw = Math.atan2(xrCamWorldTmp.x - p.x, xrCamWorldTmp.z - p.z);
+  figurePivot.rotation.y = currentYaw;
   anchor.visible = true;
   reticle.visible = false;
   xrPlaced = true;
-  xrStatus.textContent = '已 6DoF 固定在真实平面 · 可绕行 360° 观看';
+  xrStatus.textContent = '已固定在实景空间 · 可走动观看';
+  ensureVideoPlaying();
 }
 
 async function startWebXr() {
@@ -570,8 +694,7 @@ async function startWebXr() {
     hideHint();
 
     const session = await navigator.xr.requestSession('immersive-ar', {
-      requiredFeatures: ['hit-test'],
-      optionalFeatures: ['dom-overlay', 'local-floor'],
+      optionalFeatures: ['hit-test', 'local-floor', 'dom-overlay'],
       domOverlay: { root: xrOverlay },
     });
 
@@ -581,18 +704,29 @@ async function startWebXr() {
     await renderer.xr.setSession(session);
 
     xrRefSpace = await session.requestReferenceSpace('local');
-    const viewerSpace = await session.requestReferenceSpace('viewer');
-    xrHitSource = await session.requestHitTestSource({ space: viewerSpace });
+    xrHitSource = null;
+    try {
+      const viewerSpace = await session.requestReferenceSpace('viewer');
+      if (session.requestHitTestSource) {
+        xrHitSource = await session.requestHitTestSource({ space: viewerSpace });
+      }
+    } catch {
+      xrHitSource = null;
+    }
 
     xrOverlay.classList.add('active');
     resetXrPlacement();
-    ensureAudioPlaying();
+    ensureVideoPlaying();
 
     session.addEventListener('select', () => {
       if (!audioUnlocked) unmuteFromGesture(false);
+      if (xrPlaced) return;
       if (reticle.visible) {
         const p = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
         placeInXr(p);
+      } else {
+        const { point } = computeXrViewerFallbackAnchor(xrLastViewerMatrix);
+        placeInXr(point);
       }
     });
 
@@ -619,37 +753,60 @@ async function startWebXr() {
         return;
       }
 
-      if (!xrPlaced && xrHitSource) {
-        const results = frame.getHitTestResults(xrHitSource);
-        const pose = results.length ? results[0].getPose(xrRefSpace) : null;
-        if (pose) {
-          const mat = pose.transform.matrix;
-          reticle.visible = true;
-          reticle.matrix.fromArray(mat);
-          if (xrHits.sample(mat, time)) {
-            const p = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
-            placeInXr(p);
+      xrLastViewerMatrix.fromArray(viewerPose.transform.matrix);
+      if (xrScanStartMs === null) xrScanStartMs = time;
+
+      if (!xrPlaced) {
+        if (xrHitSource) {
+          const results = frame.getHitTestResults(xrHitSource);
+          const pose = results.length ? results[0].getPose(xrRefSpace) : null;
+          if (pose) {
+            reticle.visible = true;
+            reticle.matrix.fromArray(pose.transform.matrix);
+            if (!xrLastHitPos) xrLastHitPos = new THREE.Vector3();
+            xrLastHitPos.setFromMatrixPosition(reticle.matrix);
+            xrLastHitMs = time;
+          } else {
+            reticle.visible = false;
           }
         } else {
-          xrHits.sample(null, time);
           reticle.visible = false;
+        }
+
+        if (shouldTimeoutPlace(time - xrScanStartMs)) {
+          const target =
+            xrLastHitPos && time - xrLastHitMs < 800
+              ? xrLastHitPos
+              : computeXrViewerFallbackAnchor(xrLastViewerMatrix).point;
+          placeInXr(target);
         }
       }
 
       if (xrPlaced) {
         anchor.visible = true;
+        const xrCam = renderer.xr.getCamera();
+        xrCam.getWorldPosition(xrCamWorldTmp);
+        const desiredYaw = Math.atan2(
+          xrCamWorldTmp.x - anchor.position.x,
+          xrCamWorldTmp.z - anchor.position.z
+        );
+        let deltaYaw = desiredYaw - currentYaw;
+        while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
+        while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
+        currentYaw += deltaYaw * 0.12;
+        figurePivot.rotation.y = currentYaw;
       }
 
       renderer.render(scene, camera);
     });
   } catch {
-    showHint('当前设备暂不支持 6DoF WebXR，继续使用相机平面 AR', 2400);
+    showHint('当前设备暂不支持 6DoF WebXR，继续使用相机实景 AR', 2400);
     startCamera();
   }
 }
 
 // ============================================================================
-// 6. Clean Touch & Mouse Gestures
+// 6. Touch & Mouse Gestures
 // ============================================================================
 function bindControls() {
   const el = renderer.domElement;
@@ -679,7 +836,7 @@ function bindControls() {
     } else if (cameraActive && camEl.paused) {
       camEl.play().catch(() => {});
     }
-    ensureAudioPlaying();
+    ensureVideoPlaying();
   };
 
   el.addEventListener('pointerdown', (e) => {
@@ -716,8 +873,12 @@ function bindControls() {
         studioOrbitYaw -= dx * 0.008;
         studioOrbitPitch = THREE.MathUtils.clamp(studioOrbitPitch + dy * 0.006, 0.02, 0.72);
       } else if (arState === 'placed' && dragged) {
-        // 1-finger horizontal drag turntables the 3D model to inspect the full 360°.
-        targetYaw += dx * 0.011;
+        camera.updateMatrixWorld();
+        const ndc = screenToNdc(e.clientX, e.clientY);
+        const hit = tracker.raycastFloorPlane(camera, ndc.x, ndc.y, 0);
+        if (hit.hitFloor) {
+          targetAnchorPos.set(hit.point.x, 0, hit.point.z);
+        }
       }
     } else if (pointers.size === 2) {
       const [a, b] = Array.from(pointers.values());
@@ -740,7 +901,6 @@ function bindControls() {
       lastTapMs = now;
 
       if (arState === 'scanning') {
-        // Instant manual tap-to-place on the scanned plane!
         if (!audioUnlocked) unmuteFromGesture(false);
         camera.updateMatrixWorld();
         const ndc = screenToNdc(e.clientX, e.clientY);
@@ -749,11 +909,18 @@ function bindControls() {
       } else if (arState === 'placed') {
         if (isDoubleTap) {
           enterPlaneScan();
-        } else if (!audioUnlocked || danceAudio.muted) {
+        } else if (!audioUnlocked || danceVideo.muted) {
           unmuteFromGesture(true);
+        } else {
+          camera.updateMatrixWorld();
+          const ndc = screenToNdc(e.clientX, e.clientY);
+          const hit = tracker.raycastFloorPlane(camera, ndc.x, ndc.y, 0);
+          if (hit.hitFloor) {
+            targetAnchorPos.set(hit.point.x, 0, hit.point.z);
+          }
         }
       } else if (arState === 'studio') {
-        if (!audioUnlocked || danceAudio.muted) {
+        if (!audioUnlocked || danceVideo.muted) {
           unmuteFromGesture(true);
         }
       }
@@ -813,7 +980,6 @@ function bindControls() {
 // 7. Main Real-Time Render Loop
 // ============================================================================
 const clock = new THREE.Clock();
-const forwardTmp = new THREE.Vector3();
 const centerTmp = new THREE.Vector3();
 
 function animate() {
@@ -822,28 +988,6 @@ function animate() {
 
   const dt = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
-
-  // Master dance timeline: drives skeletal animation and keeps audio in sync.
-  if (modelReady) {
-    danceTime += dt;
-    if (danceTime >= clipDuration) {
-      danceTime -= clipDuration;
-      if (!danceAudio.paused) {
-        try {
-          danceAudio.currentTime = danceTime;
-        } catch {}
-      }
-    }
-    if (mixer) mixer.setTime(danceTime);
-    if (!danceAudio.paused) {
-      const drift = danceAudio.currentTime - danceTime;
-      if (drift > 0.28 || drift < -0.28) {
-        try {
-          danceAudio.currentTime = danceTime;
-        } catch {}
-      }
-    }
-  }
 
   if (arState === 'studio') {
     const camX = Math.sin(studioOrbitYaw) * Math.cos(studioOrbitPitch) * studioDist;
@@ -856,70 +1000,56 @@ function animate() {
     currentScale += (targetScale - currentScale) * smooth;
     anchor.scale.setScalar(currentScale);
 
+    const desiredYaw = Math.atan2(camera.position.x - anchorPos.x, camera.position.z - anchorPos.z);
+    figurePivot.rotation.y = desiredYaw;
     stageRingMat.opacity = 0.34 + 0.12 * Math.sin(elapsed * 2.8);
   } else if (cameraActive) {
     camera.position.set(0, EYE_HEIGHT, 0);
     tracker.applyToCamera(camera, dt);
     camera.updateMatrixWorld();
 
-    // Require slight downward view angle when hardware IMU is active so ceilings don't auto-lock
-    let allowAuto = true;
-    if (tracker.sensorMode === 'imu') {
-      forwardTmp.set(0, 0, -1).applyQuaternion(camera.quaternion);
-      allowAuto = forwardTmp.y < -0.05;
+    // Visual-only optical flow mode: computes flowDelta continuously without
+    // TextureStability gating, and keeps the 2D corner overlay clean.
+    const scan = scanner.update(camEl, { mirrored: false, allowAuto: false });
+    if (!tracker.imuReceived && scan.flowDelta && (scan.flowDelta.dx || scan.flowDelta.dy)) {
+      tracker.feedVisualFlow(scan.flowDelta.dx, scan.flowDelta.dy, camera.fov, camera.aspect);
     }
 
-    const scan = scanner.update(camEl, { mirrored: false, allowAuto });
-
     if (arState === 'scanning') {
-      const pct = Math.round(scan.progress * 100);
+      const elapsedMs = performance.now() - scanStartedAt;
+      const pct = Math.round(scanProgressAt(elapsedMs) * 100);
       scanFill.style.width = `${pct}%`;
+      scanTitle.textContent = elapsedMs < 800 ? '正在扫描平面…' : '正在锁定实景坐标…';
 
-      if (!allowAuto) {
-        scanTitle.textContent = '请将镜头微微向下对准桌面或地面';
-      } else if (pct < 35) {
-        scanTitle.textContent = '正在扫描平面特征…';
-      } else if (pct < 85) {
-        scanTitle.textContent = `已识别平面特征 (${pct}%)，请保持稳定…`;
-      } else {
-        scanTitle.textContent = '即将锁定平面…';
-      }
-
-      // Glide 3D floor reticle along real horizontal plane y = 0
-      const ndcX = scan.planeCentroid.x * 2 - 1;
-      const ndcY = -(scan.planeCentroid.y * 2 - 1);
-      const hit = tracker.raycastFloorPlane(camera, ndcX, ndcY, 0);
+      const hit = computeFloorHitFromCamera(camera, { ndcY: -0.28, floorY: 0 });
       reticleWorldPos.lerp(hit.point, 1 - Math.exp(-dt * 14));
       reticle.position.set(reticleWorldPos.x, 0, reticleWorldPos.z);
 
-      // Subtle scanning reticle pulse
-      const pulse = 1 + 0.08 * Math.sin(elapsed * 5.2);
+      const pulse = 1 + 0.1 * Math.sin(elapsed * 6.5);
       reticleOuter.scale.setScalar(pulse);
-      reticleGrid.scale.setScalar(1 + 0.14 * Math.sin(elapsed * 3.1));
+      reticleGrid.scale.setScalar(1 + 0.16 * Math.sin(elapsed * 4.2));
+      reticleDisc.rotation.y = elapsed * 1.1;
+      reticleDisc.material.opacity = 0.16 + 0.1 * (0.5 + 0.5 * Math.sin(elapsed * 7.5));
 
-      if (scan.justLocked) {
-        placeAtWorldPoint(reticleWorldPos, { distance: hit.distance });
+      if (shouldTimeoutPlace(elapsedMs)) {
+        // Hard 2s fallback: fix the dancer at a world-space point in front of the
+        // camera's current real-world pose (never tracked to screen center).
+        const defaultHit = computeFloorHitFromCamera(camera, { ndcY: -0.16, floorY: 0 });
+        placeAtWorldPoint(defaultHit.point, { distance: defaultHit.distance });
       }
     } else if (arState === 'placed') {
-      // Optical-flow fallback keeps subject locked to physical plane when IMU is unavailable
-      if (scan.flowDelta && (scan.flowDelta.dx || scan.flowDelta.dy)) {
-        tracker.feedVisualFlow(scan.flowDelta.dx, scan.flowDelta.dy, camera.fov, camera.aspect);
-      }
-
       const smooth = 1 - Math.exp(-dt * 12);
       anchorPos.lerp(targetAnchorPos, smooth);
       anchor.position.copy(anchorPos);
 
       currentScale += (targetScale - currentScale) * smooth;
 
-      // Smooth spring-in spawn animation on lock
       if (spawnProgress < 1) {
         spawnProgress = Math.min(1, spawnProgress + dt * 2.9);
       }
       const easeOut = 1 - Math.pow(1 - spawnProgress, 3);
       anchor.scale.setScalar(Math.max(0.01, currentScale * easeOut));
 
-      // Lock ripple feedback
       if (rippleProgress < 1) {
         rippleProgress = Math.min(1, rippleProgress + dt * 1.9);
         rippleRing.scale.setScalar(1 + rippleProgress * 1.45);
@@ -928,18 +1058,19 @@ function animate() {
         rippleMat.opacity = 0;
       }
 
-      // Subtle alive anchor ring pulse on y = 0
       stageRingMat.opacity = 0.34 + 0.12 * Math.sin(elapsed * 3.2);
 
-      // World-space orientation stays fixed (no billboarding): walking around the
-      // fixed anchor or dragging horizontally reveals every side of the 3D model.
-      let deltaYaw = targetYaw - currentYaw;
+      // Flat video faces viewer smoothly around its FIXED world anchor position.
+      const desiredYaw = Math.atan2(
+        camera.position.x - anchorPos.x,
+        camera.position.z - anchorPos.z
+      );
+      let deltaYaw = desiredYaw - currentYaw;
       while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
       while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
-      currentYaw += deltaYaw * (1 - Math.exp(-dt * 12));
+      currentYaw += deltaYaw * (1 - Math.exp(-dt * 10));
       figurePivot.rotation.y = currentYaw;
 
-      // Offscreen guidance pill ONLY when user turns away from the fixed spot
       const nowMs = performance.now();
       if (nowMs - lastRadarMs > 140) {
         lastRadarMs = nowMs;
@@ -973,21 +1104,21 @@ window.addEventListener('resize', () => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    danceAudio.pause();
+    danceVideo.pause();
   } else {
     if (cameraActive && camEl.paused) camEl.play().catch(() => {});
-    if (audioUnlocked && !danceAudio.muted) ensureAudioPlaying();
+    ensureVideoPlaying();
   }
 });
 
 window.addEventListener('pagehide', () => {
   stopCamera();
-  danceAudio.pause();
+  danceVideo.pause();
 });
 
 bindControls();
 updateAudioButtons();
 detectWebXrSupport();
-loadDancerModel();
+loadDanceVideo();
 startCamera();
 requestAnimationFrame(animate);

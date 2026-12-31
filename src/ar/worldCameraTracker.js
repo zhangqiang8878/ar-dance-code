@@ -39,6 +39,15 @@ export class WorldCameraTracker {
     this.visualQuat = new THREE.Quaternion();
     this.visualEuler = new THREE.Euler(this.visualPitch, this.visualYaw, 0, 'YXZ');
 
+    // Optional relative-heading mode: world-frame delta from the sync orientation,
+    // so late IMU permission / compass heading never snaps the camera to magnetic north.
+    this.relativeHeading = false;
+    this.relativeSynced = false;
+    this.imuRefQuatInv = new THREE.Quaternion();
+    this.imuBaseQuat = new THREE.Quaternion();
+    this._relDeltaQuat = new THREE.Quaternion();
+    this._relTargetQuat = new THREE.Quaternion();
+
     // Public unified world camera quaternion
     this.cameraQuat = new THREE.Quaternion().setFromEuler(this.visualEuler);
 
@@ -81,6 +90,7 @@ export class WorldCameraTracker {
     this.cameraQuat.setFromEuler(this.visualEuler.set(this.visualPitch, this.visualYaw, 0, 'YXZ'));
     this.imuReceived = false;
     this.imuInitialized = false;
+    this.relativeSynced = false;
     this._updateScreenOrientation();
 
     window.addEventListener('deviceorientation', this._onOrientation, true);
@@ -88,11 +98,17 @@ export class WorldCameraTracker {
     screen.orientation?.addEventListener?.('change', this._onScreenChange);
   }
 
+  enableRelativeHeading(enabled = true) {
+    this.relativeHeading = Boolean(enabled);
+    this.relativeSynced = false;
+  }
+
   stop() {
     if (!this.active) return;
     this.active = false;
     this.sensorMode = 'none';
     this.imuReceived = false;
+    this.relativeSynced = false;
     window.removeEventListener('deviceorientation', this._onOrientation, true);
     window.removeEventListener('orientationchange', this._onScreenChange, false);
     screen.orientation?.removeEventListener?.('change', this._onScreenChange);
@@ -169,13 +185,26 @@ export class WorldCameraTracker {
       this.visualPitch = this.visualEuler.x;
       this.visualYaw = this.visualEuler.y;
       this.imuReceived = this.imuInitialized = false;
+      this.relativeSynced = false;
       this.sensorMode = 'none';
     }
     if (this.imuReceived && this.imuInitialized) {
-      // Crisp SLERP removes micro hand tremor without introducing noticeable lag
       const alpha = 1 - Math.exp(-dt * 28);
-      this.imuQuatFiltered.slerp(this.imuQuatRaw, Math.min(1, alpha));
-      this.cameraQuat.copy(this.imuQuatFiltered);
+      if (this.relativeHeading) {
+        if (!this.relativeSynced) {
+          this.imuRefQuatInv.copy(this.imuQuatRaw).invert();
+          this.imuBaseQuat.copy(this.cameraQuat);
+          this.relativeSynced = true;
+        }
+        // World-space delta qRaw(t) * qRaw(t0)^-1 applied to the sync camera orientation
+        this._relDeltaQuat.copy(this.imuQuatRaw).multiply(this.imuRefQuatInv);
+        this._relTargetQuat.copy(this._relDeltaQuat).multiply(this.imuBaseQuat);
+        this.cameraQuat.slerp(this._relTargetQuat, Math.min(1, alpha));
+      } else {
+        // Crisp SLERP removes micro hand tremor without introducing noticeable lag
+        this.imuQuatFiltered.slerp(this.imuQuatRaw, Math.min(1, alpha));
+        this.cameraQuat.copy(this.imuQuatFiltered);
+      }
     } else {
       this.visualEuler.set(this.visualPitch, this.visualYaw, 0, 'YXZ');
       this.visualQuat.setFromEuler(this.visualEuler);

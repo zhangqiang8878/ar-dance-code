@@ -32,9 +32,16 @@
 
 网页预览、相机模拟和卡片模式支持合成照片。支持 MediaRecorder 和 canvas.captureStream 的浏览器还可录制最多 15 秒无声视频，输出格式由浏览器决定。相机画面、录像和本地文件由浏览器处理，不上传。WebXR 和系统 AR 请使用设备自带拍摄功能。
 
-## 魏总 3D 跳舞 AR 码
+## 魏总全息热舞 AR 码
 
-独立入口 [wei-dance.html](wei-dance.html) 使用纯 3D 骨骼模型：角色外观按根目录 `wei人物.jpg` 生成，动作由 `魏总跳舞.mp4` 经 FlowHMR 估计并重定向烘焙为 300 帧、30 fps 的 GLB 动画，网页加载 `public/models/wei-dancer.glb` 与 `public/audio/wei-dance.m4a` 原声。扫码后打开相机扫描真实平面，轻点固定人物；固定后横向拖动即可 360° 绕看正面与背面，支持双指缩放和双击重扫。无摄像头时进入 3D 预览，可拖动环绕查看。
+独立入口 [wei-dance.html](wei-dance.html) 使用左右拼接 Alpha 抠像全息视频方案（`public/videos/wei-dance-sbs.mp4`，左半彩色右半透明度遮罩，自带 AAC 原声），通过自定义 Shader 实时抠像并投影同步地面剪影，人物相对身高约 1.62 m。
+
+扫码后自动开启后置相机并展示**纯视觉平面扫描特效**（地面准星环、扫描网格盘与 2 秒进度条），不再被纹理特征稳定性判定卡住：
+
+- **2 秒硬超时自动固定**：2 秒内未找到平面或未点击时，自动在相机当前实景坐标系前方地面（`y = 0` 水平面，距离约 1.35–3.8 m）计算固定世界坐标并播放全息视频；扫描期间轻点屏幕可立即放置在点击位置。
+- **实景坐标锚定**：放置后底座位置固定在世界坐标中，不跟随屏幕中心。iOS 等需手势授权 IMU 的设备采用相对朝向增量（首次拿到 IMU 不跳磁北）；无 IMU 时用光流估计朝向，扫描和固定阶段持续生效，转动手机人物会偏离画面中心并显示方向提示。
+- **交互**：首次轻点解锁声音与方向传感器权限；固定后轻点开启原声/移到点击位置、单指拖动沿地面移位、双指缩放、双击或「⟳ 重扫」重新进入 2 秒扫描；偏离视野时有方向雷达按钮返回。支持 WebXR 的安卓设备还可点右上角「6DoF 空间」进入真 6DoF 模式（同样 2 秒内兜底固定，可在 XR 内走动环绕）。
+- 无摄像头或权限被拒且非首次手势时进入 3D 预览（拖动旋转 / 滚轮缩放）。
 
 ```bash
 npm run generate:wei-code
@@ -42,7 +49,7 @@ npm test
 npm run build
 ```
 
-二维码输出为 `output/ar-code-wei-dance.png`（带品牌徽章）、`output/ar-code-wei-dance-pure.png`（纯码）和 `output/ar-code-wei-dance.svg`，目标地址可用 `npm run generate:wei-code -- --url <页面地址>` 覆盖。重新生成模型依次运行 `node scripts/build-wei-dancer.mjs`（内部调用 `scripts/wei-rig.mjs` 与 `scripts/retarget-motion.mjs`）。
+二维码输出为 `output/ar-code-wei-dance.png`（带品牌徽章）、`output/ar-code-wei-dance-pure.png`（纯码）和 `output/ar-code-wei-dance.svg`，目标地址可用 `npm run generate:wei-code -- --url <页面地址>` 覆盖。如需重新生成左右抠像视频可运行 `scripts/matte-wei-video.py`；3D 骨骼模型试验资源（`wei-dancer.glb` 与 `scripts/build-wei-dancer.mjs`）保留在仓库中，当前入口不加载。
 
 ## 开发和验证
 

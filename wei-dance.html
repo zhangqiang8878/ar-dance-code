@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#070910" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <title>魏总 3D AR 热舞</title>
+  <title>魏总全息热舞 AR</title>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -279,10 +279,10 @@
     <div id="scan-hud">
       <div id="scan-title">正在扫描平面…</div>
       <div class="scan-track"><div id="scan-fill"></div></div>
-      <div id="scan-sub">缓慢移动镜头对准桌面或地面 · 轻点也可立即固定</div>
+      <div id="scan-sub">2 秒内自动固定 · 轻点屏幕立即放置在实景中</div>
     </div>
 
-    <div id="hint">轻点屏幕开启相机扫描平面</div>
+    <div id="hint">轻点屏幕开启相机与平面扫描</div>
 
     <div id="radar" class="hidden">
       <span id="radar-text">◀ 舞者在左侧</span>
@@ -298,7 +298,7 @@
         <button id="btn-xr-rescan" class="mini-btn" type="button">⟳ 重扫</button>
       </div>
     </div>
-    <div id="xr-status">移动手机扫描地面或桌面…</div>
+    <div id="xr-status">扫描平面中… 2 秒内自动固定，轻点立即放置</div>
   </div>
 
   <script type="module" src="/src/wei-dance.js"></script>

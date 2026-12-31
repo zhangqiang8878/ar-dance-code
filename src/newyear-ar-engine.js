@@ -52,6 +52,64 @@ function showHint(msg, ms = 2200) {
 }
 
 // ============================================================================
+// 0. Debug timeline (?debug=1): visible panel + window.__NY_TIMELINE__
+// ============================================================================
+const debugEnabled = params.get('debug') === '1';
+let debugPanel = null;
+let panelScheduled = false;
+
+function logTimeline(name, detail = '') {
+  if (typeof window.__NY_LOG__ === 'function') {
+    window.__NY_LOG__(name, detail);
+    return;
+  }
+  const tl = window.__NY_TIMELINE__ || (window.__NY_TIMELINE__ = []);
+  tl.push({ t: Math.round(performance.now()), n: String(name), d: String(detail) });
+  if (tl.length > 120) tl.shift();
+  scheduleDebugPanel();
+}
+
+function renderDebugPanel() {
+  if (!debugPanel) return;
+  const tl = window.__NY_TIMELINE__ || [];
+  const tail = tl.slice(-45);
+  const state = [
+    `tier=${renderTier} rs=${danceVideo.readyState} net=${danceVideo.networkState} paused=${danceVideo.paused} ct=${(danceVideo.currentTime || 0).toFixed(2)}`,
+    `frame=${videoHasFrame} playback=${videoPlaybackStarted} failed=${videoLoadFailed} cam=${camState} bridge=${window.WeixinJSBridge && window.WeixinJSBridge.invoke ? 'yes' : 'no'}`,
+    `firstFrameMs=${firstFrameTime ? Math.round(firstFrameTime - videoLoadStartMs) : 0} retry=${retryCount}`,
+  ].join('\n');
+  debugPanel.textContent =
+    '--- timeline(ms) ---\n' +
+    tail.map((e) => `${String(e.t).padStart(5)} ${e.n}${e.d ? ' ' + e.d : ''}`).join('\n') +
+    '\n--- state ---\n' + state;
+  if (debugPanel.scrollHeight > debugPanel.clientHeight) debugPanel.scrollTop = debugPanel.scrollHeight;
+}
+
+function scheduleDebugPanel() {
+  if (!debugPanel || panelScheduled) return;
+  panelScheduled = true;
+  requestAnimationFrame(() => {
+    panelScheduled = false;
+    renderDebugPanel();
+  });
+}
+
+function initDebugPanel() {
+  if (!debugEnabled || !document.body) return;
+  debugPanel = document.createElement('pre');
+  debugPanel.id = 'debug-panel';
+  debugPanel.style.cssText =
+    'position:fixed;left:6px;bottom:6px;z-index:100;max-width:calc(100vw - 12px);max-height:44vh;overflow:auto;' +
+    'margin:0;padding:7px 8px;border-radius:8px;background:rgba(0,0,0,.84);color:#9ff7c7;' +
+    'font:10px/1.32 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all;' +
+    'pointer-events:none;';
+  document.body.appendChild(debugPanel);
+  window.__NY_DEBUG_PANEL__ = debugPanel;
+  window.__NY_RENDER_DEBUG_PANEL__ = scheduleDebugPanel;
+  renderDebugPanel();
+}
+
+// ============================================================================
 // 1. Video element + lazy audio
 // ============================================================================
 const danceVideo = getNewYearVideoElement();
@@ -104,15 +162,20 @@ function toggleAudio() {
 }
 
 let videoLoaded = false;
-let videoHasFrame = false;
+let videoHasFrame = false; // first frame of ACTUAL playback has been rendered
+let videoPlaybackStarted = false; // 'playing' observed or currentTime advancing while unpaused
 let videoLoadFailed = false;
 let videoFrameDirty = true;
 let lastUploadedTime = -1;
 let videoLoadStartMs = Date.now();
 let lastVideoUnlockAt = 0;
 let videoRetryTimer = null;
-let videoRetryDelay = 280;
+let videoRetryDelay = 140;
+let retryCount = 0;
 let firstFrameTime = 0;
+let waitHintTimer = null;
+let firstTimeupdateLogged = false;
+let rvfcLogCount = 0;
 
 const hasRVFC = typeof danceVideo.requestVideoFrameCallback === 'function';
 
@@ -125,12 +188,41 @@ function updateVideoDebug() {
     muted: danceVideo.muted,
     currentTime: Number((danceVideo.currentTime || 0).toFixed(2)),
     videoHasFrame,
+    playbackStarted: videoPlaybackStarted,
     videoLoadFailed,
     arMode,
     tier: renderTier,
+    bridgeReady: !!(window.WeixinJSBridge && window.WeixinJSBridge.invoke),
+    retryCount,
     firstFrameMs: firstFrameTime ? Math.round(firstFrameTime - videoLoadStartMs) : 0,
     waitedMs: Date.now() - videoLoadStartMs,
   };
+}
+
+function isPlaybackRolling() {
+  if (danceVideo.readyState < 2) return false;
+  if (danceVideo.paused) return false;
+  if (videoPlaybackStarted) return true;
+  return danceVideo.currentTime > 0.001;
+}
+
+function kickPlay(tag) {
+  if (typeof window.__NY_KICK__ === 'function') {
+    window.__NY_KICK__(tag);
+    return;
+  }
+  try {
+    danceVideo.muted = true;
+    danceVideo.defaultMuted = true;
+    danceVideo.setAttribute('muted', '');
+    logTimeline('play-call', tag);
+    const p = danceVideo.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => logTimeline('play-ok', tag), (err) => logTimeline('play-reject', tag + ' ' + (err && err.name || err)));
+    }
+  } catch (err) {
+    logTimeline('play-throw', tag + ' ' + (err && err.name || err));
+  }
 }
 
 function tryPlayVideoFromGesture() {
@@ -141,86 +233,158 @@ function tryPlayVideoFromGesture() {
     videoLoadFailed = false;
     danceVideo.src = VIDEO_URL + '&r=' + Date.now();
     danceVideo.load();
+    logTimeline('video-reload', 'gesture');
   }
-  const p = danceVideo.play();
-  if (p && typeof p.catch === 'function') p.catch(() => {});
+  kickPlay('gesture');
   if (Date.now() - lastVideoUnlockAt > 700) {
     lastVideoUnlockAt = Date.now();
     unlockWeixinVideo(danceVideo, () => {
-      if (danceVideo.paused) attemptMutedPlay(danceVideo);
+      if (danceVideo.paused) {
+        logTimeline('weixin-unlock-cb', 'gesture');
+        kickPlay('gesture:bridge-cb');
+      }
     });
   }
   if (audioUnlocked && danceAudio && !danceAudio.muted && danceAudio.paused) {
     syncAudioToVideo();
     danceAudio.play().catch(() => {});
   }
+  scheduleVideoRetry();
   updateVideoDebug();
 }
 
-function ensureVideoPlaying() {
-  if (videoLoadFailed) return;
-  if (danceVideo.paused) {
-    danceVideo.muted = true;
-    danceVideo.setAttribute('muted', '');
-    attemptMutedPlay(danceVideo);
-    if (danceVideo.paused) {
-      unlockWeixinVideo(danceVideo, () => {
-        if (danceVideo.paused) attemptMutedPlay(danceVideo);
-      });
-    }
+function ensureVideoPlaying(tag = 'ensure') {
+  if (videoLoadFailed) {
+    updateVideoDebug();
+    return;
+  }
+  if (!danceVideo.paused) {
+    updateVideoDebug();
+    return;
+  }
+  danceVideo.muted = true;
+  danceVideo.defaultMuted = true;
+  danceVideo.setAttribute('muted', '');
+  kickPlay('engine:' + tag);
+  if (Date.now() - lastVideoUnlockAt > 1400) {
+    lastVideoUnlockAt = Date.now();
+    const used = unlockWeixinVideo(danceVideo, () => {
+      if (danceVideo.paused) {
+        logTimeline('weixin-unlock-cb', tag);
+        kickPlay('engine:bridge-cb');
+      }
+    });
+    logTimeline('weixin-unlock', used ? 'bridge-call' : 'no-bridge');
   }
   updateVideoDebug();
 }
 
 function scheduleVideoRetry() {
   if (videoRetryTimer) return;
+  if (videoLoadFailed) return;
+  // Keep retrying until the video is ACTUALLY playing and its first frame is shown.
+  // readyState >= 2 alone is NOT enough: WeChat may still have autoplay blocked/deferred.
+  if (!danceVideo.paused && videoHasFrame) return;
+  const delay = videoRetryDelay;
   videoRetryTimer = setTimeout(() => {
     videoRetryTimer = null;
-    if (videoHasFrame) return;
-    ensureVideoPlaying();
-    if (!videoHasFrame) {
-      videoRetryDelay = Math.min(1600, Math.round(videoRetryDelay * 1.6));
-      scheduleVideoRetry();
-    }
-  }, videoRetryDelay);
+    if (videoLoadFailed) return;
+    if (!danceVideo.paused && videoHasFrame) return;
+    retryCount++;
+    ensureVideoPlaying('retry#' + retryCount);
+    scheduleDebugPanel();
+    if (!danceVideo.paused && videoHasFrame) return;
+    videoRetryDelay = Math.min(1500, Math.round(videoRetryDelay * 1.5) + 40);
+    scheduleVideoRetry();
+  }, delay);
 }
 
 function markFirstVideoFrame() {
   if (videoHasFrame) return;
+  // Only hide the poster & start the camera on a real playback frame, never on a
+  // paused/blocked readyState>=2 preload frame (that was the 2s frozen-frame bug).
+  if (!isPlaybackRolling()) return;
   videoHasFrame = true;
+  videoPlaybackStarted = true;
   firstFrameTime = Date.now();
-  if (posterLayer) posterLayer.classList.add('hide');
+  if (videoRetryTimer) {
+    clearTimeout(videoRetryTimer);
+    videoRetryTimer = null;
+  }
+  clearTimeout(waitHintTimer);
+  logTimeline('first-playback-frame', `ct=${(danceVideo.currentTime || 0).toFixed(2)}`);
+  if (posterLayer) {
+    posterLayer.classList.add('hide');
+    setTimeout(() => { if (posterLayer) posterLayer.style.visibility = 'hidden'; }, 340);
+    logTimeline('poster-hide');
+  }
   if (spinnerEl) spinnerEl.classList.add('hide');
+  if (hintEl && hintEl.dataset.waitHint === '1') {
+    hintEl.classList.remove('show');
+    delete hintEl.dataset.waitHint;
+  }
   updateVideoDebug();
+  scheduleDebugPanel();
   if (gestureTip) {
     gestureTip.classList.add('show');
     setTimeout(() => gestureTip.classList.remove('show'), 4200);
   }
-  // Deferred camera start: first video frame is already rendered, then trigger
+  // Deferred camera start: first playback frame is already rendered, then trigger
   // rear camera automatically (still zero popup) to avoid decoder/ISP startup contention.
-  setTimeout(() => { startCamera(); }, 120);
+  setTimeout(() => {
+    logTimeline('camera-deferred-trigger');
+    startCamera();
+  }, 120);
 }
 
 function loadDanceVideo() {
   videoLoadStartMs = Date.now();
+  logTimeline('engine-video-load-start', `tier=${renderTier}`);
   danceVideo.addEventListener('loadedmetadata', () => {
+    logTimeline('event-loadedmetadata', `rs=${danceVideo.readyState}`);
     updateVideoDebug();
-    ensureVideoPlaying();
+    ensureVideoPlaying('loadedmetadata');
   });
   danceVideo.addEventListener('loadeddata', () => {
     videoLoaded = true;
     videoLoadFailed = false;
     videoFrameDirty = true;
+    logTimeline('event-loadeddata', `rs=${danceVideo.readyState} paused=${danceVideo.paused}`);
     updateVideoDebug();
-    ensureVideoPlaying();
+    ensureVideoPlaying('loadeddata');
   });
   danceVideo.addEventListener('canplay', () => {
     videoLoaded = true;
     videoFrameDirty = true;
-    ensureVideoPlaying();
+    logTimeline('event-canplay', `rs=${danceVideo.readyState} paused=${danceVideo.paused}`);
+    updateVideoDebug();
+    ensureVideoPlaying('canplay');
+  });
+  danceVideo.addEventListener('playing', () => {
+    videoPlaybackStarted = true;
+    videoLoaded = true;
+    videoFrameDirty = true;
+    logTimeline('event-playing', `ct=${(danceVideo.currentTime || 0).toFixed(2)}`);
+    updateVideoDebug();
+    scheduleDebugPanel();
+  });
+  danceVideo.addEventListener('pause', () => {
+    logTimeline('event-pause', `ct=${(danceVideo.currentTime || 0).toFixed(2)} hidden=${document.hidden}`);
+    scheduleDebugPanel();
+    if (!document.hidden && !videoLoadFailed) {
+      videoRetryDelay = 240;
+      scheduleVideoRetry();
+    }
+  });
+  danceVideo.addEventListener('waiting', () => {
+    logTimeline('event-waiting', `ct=${(danceVideo.currentTime || 0).toFixed(2)}`);
+  });
+  danceVideo.addEventListener('stalled', () => {
+    logTimeline('event-stalled', `ct=${(danceVideo.currentTime || 0).toFixed(2)}`);
   });
   danceVideo.addEventListener('error', () => {
     videoLoadFailed = true;
+    logTimeline('event-error', `code=${danceVideo.error && danceVideo.error.code || 0}`);
     if (spinnerEl) spinnerEl.classList.add('hide');
     showHint('视频加载失败，轻点画面自动重试', 2600);
     updateVideoDebug();
@@ -229,23 +393,38 @@ function loadDanceVideo() {
     if (danceVideo.currentTime > 0 && danceVideo.readyState >= 2) {
       videoLoaded = true;
       videoFrameDirty = true;
+      if (!danceVideo.paused) {
+        videoPlaybackStarted = true;
+        if (!firstTimeupdateLogged) {
+          firstTimeupdateLogged = true;
+          logTimeline('timeupdate-play', `ct=${danceVideo.currentTime.toFixed(2)}`);
+        }
+      }
     }
   });
   if (hasRVFC) {
     const onFrame = () => {
       videoLoaded = true;
       videoFrameDirty = true;
+      if (!danceVideo.paused && danceVideo.currentTime > 0.001) videoPlaybackStarted = true;
+      if (rvfcLogCount < 3) {
+        rvfcLogCount++;
+        logTimeline('rvfc', `ct=${(danceVideo.currentTime || 0).toFixed(2)} paused=${danceVideo.paused}`);
+      }
       danceVideo.requestVideoFrameCallback(onFrame);
     };
     danceVideo.requestVideoFrameCallback(onFrame);
   }
   document.addEventListener('WeixinJSBridgeReady', () => {
-    unlockWeixinVideo(danceVideo, () => ensureVideoPlaying());
-    ensureVideoPlaying();
+    logTimeline('event-WeixinJSBridgeReady');
+    unlockWeixinVideo(danceVideo, () => ensureVideoPlaying('bridge-ready-cb'));
+    ensureVideoPlaying('bridge-ready');
   }, false);
   document.addEventListener('visibilitychange', () => {
+    logTimeline(document.hidden ? 'visibility-hidden' : 'visibility-visible');
     if (!document.hidden) {
-      ensureVideoPlaying();
+      ensureVideoPlaying('visibility');
+      scheduleVideoRetry();
       if (!cameraActive && camState === 'active') startCamera();
     }
   });
@@ -258,9 +437,19 @@ function loadDanceVideo() {
     videoLoaded = true;
     videoFrameDirty = true;
   }
-  ensureVideoPlaying();
-  unlockWeixinVideo(danceVideo, () => ensureVideoPlaying());
+  ensureVideoPlaying('boot');
+  unlockWeixinVideo(danceVideo, () => ensureVideoPlaying('boot-bridge-cb'));
   scheduleVideoRetry();
+  // If autoplay is still blocked after ~0.9s, tell the user a single tap wakes it up
+  // (and keep the animated poster visible until playback really renders).
+  clearTimeout(waitHintTimer);
+  waitHintTimer = setTimeout(() => {
+    if (!videoHasFrame && !videoLoadFailed && danceVideo.paused) {
+      if (hintEl) hintEl.dataset.waitHint = '1';
+      showHint('轻触画面立即播放', 0);
+      logTimeline('wait-hint-shown');
+    }
+  }, 900);
 }
 
 // ============================================================================
@@ -275,6 +464,7 @@ async function startCamera() {
   if (camState === 'requesting' || camState === 'active') return;
   camState = 'requesting';
   cameraStarting = true;
+  logTimeline('camera-start', `frame=${videoHasFrame}`);
   const res = await openRearCamera(camEl);
   cameraStarting = false;
   if (res.ok) {
@@ -286,6 +476,7 @@ async function startCamera() {
     if (btnCam) btnCam.classList.add('hidden');
     if (renderTier === 'webgl') triggerScanAnimation();
     updateBadge();
+    logTimeline('camera-ok');
   } else {
     camState = 'denied';
     cameraActive = false;
@@ -293,7 +484,9 @@ async function startCamera() {
     if (btnCam) btnCam.classList.remove('hidden');
     updateBadge();
     showHint(res.reason, 2400);
+    logTimeline('camera-fail', res.reason || 'unknown');
   }
+  scheduleDebugPanel();
 }
 
 // ============================================================================
@@ -832,7 +1025,6 @@ function create2DApp(canvas) {
         }
       }
       outCtx.putImageData(out, 0, 0);
-      videoHasFrame || markFirstVideoFrame();
     }
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const fitH = canvas.height * 0.68;
@@ -928,13 +1120,19 @@ function bindGestures() {
   let lastPinch = null;
 
   document.addEventListener('touchstart', () => {
-    if (!videoHasFrame || danceVideo.paused) tryPlayVideoFromGesture();
+    if (!videoHasFrame || danceVideo.paused) {
+      logTimeline('gesture-touchstart');
+      tryPlayVideoFromGesture();
+    }
   }, { passive: true, capture: true });
 
   stage.addEventListener('pointerdown', (e) => {
     if (e.target.closest('button')) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    tryPlayVideoFromGesture();
+    if (!videoHasFrame || danceVideo.paused) {
+      logTimeline('gesture-pointerdown');
+      tryPlayVideoFromGesture();
+    }
     if (camState === 'idle' || camState === 'denied') startCamera();
     if (pointers.size === 1) {
       lastSingle = { x: e.clientX, y: e.clientY };
@@ -1013,7 +1211,7 @@ function loop(now) {
   if (app) {
     if (videoFrameDirty) app.uploadVideoIfNeeded();
     app.render(elapsed);
-    if (videoLoaded && !videoHasFrame && danceVideo.readyState >= 2) {
+    if (videoLoaded && !videoHasFrame && isPlaybackRolling()) {
       markFirstVideoFrame();
     }
   }
@@ -1022,6 +1220,8 @@ function loop(now) {
 // ============================================================================
 // 9. Boot
 // ============================================================================
+initDebugPanel();
+logTimeline('engine-boot', `tier=${renderTier} debug=${debugEnabled ? 1 : 0}`);
 initRenderer();
 if (app) app.syncAspect();
 window.addEventListener('resize', () => {
@@ -1034,6 +1234,12 @@ updateAudioLabels();
 updateBadge();
 bindGestures();
 loadDanceVideo();
-// Fallback: even if video fails/never decodes, still auto-open camera within 1.4s
-setTimeout(() => { if (camState === 'idle') startCamera(); }, 1400);
+// Fallback camera trigger if the video never plays (e.g. blocked/absent): wait 2.5s
+// so video decoder startup is not contending with camera ISP startup, then open rear camera.
+setTimeout(() => {
+  if (camState === 'idle') {
+    logTimeline('camera-fallback-timer');
+    startCamera();
+  }
+}, 2500);
 requestAnimationFrame(loop);

@@ -9,6 +9,89 @@
   <meta name="theme-color" content="#14070d" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <title>新年快乐 · 3D 全息 AR 祝福</title>
+  <script>
+    (function () {
+      var timeline = window.__NY_TIMELINE__ = [];
+      window.__NY_LOG__ = function (name, detail) {
+        timeline.push({
+          t: Math.round(performance.now()),
+          n: String(name),
+          d: detail == null ? '' : String(detail)
+        });
+        if (timeline.length > 120) timeline.shift();
+        if (typeof window.__NY_RENDER_DEBUG_PANEL__ === 'function') {
+          window.__NY_RENDER_DEBUG_PANEL__();
+        }
+      };
+      window.__NY_BRIDGE_SEEN__ = false;
+      var kickCount = 0;
+      function getVideo() { return document.getElementById('ny-video'); }
+      function kick(tag) {
+        var v = getVideo();
+        if (!v) return;
+        // Already actually playing: don't add noise from the early retry timers
+        if (!v.paused && v.currentTime > 0.02) return;
+        var p;
+        try {
+          v.muted = true;
+          v.defaultMuted = true;
+          v.setAttribute('muted', '');
+          p = v.play();
+        } catch (err) {
+          window.__NY_LOG__('play-throw', tag + ' ' + (err && err.name || err));
+          return;
+        }
+        kickCount++;
+        window.__NY_LOG__('play-call', tag + ' #' + kickCount);
+        if (p && typeof p.then === 'function') {
+          p.then(function () {
+            window.__NY_LOG__('play-ok', tag);
+          }, function (err) {
+            window.__NY_LOG__('play-reject', tag + ' ' + (err && err.name || err));
+          });
+        }
+      }
+      function tryBridge(tag) {
+        var b = window.WeixinJSBridge;
+        if (!b || typeof b.invoke !== 'function') return false;
+        if (window.__NY_BRIDGE_SEEN__) return true;
+        window.__NY_BRIDGE_SEEN__ = true;
+        window.__NY_LOG__('bridge-seen', tag);
+        try {
+          b.invoke('getNetworkType', {}, function (res) {
+            window.__NY_LOG__('bridge-cb', tag + (res && res.err_msg ? ' ' + res.err_msg : ''));
+            kick('bridge-cb');
+          });
+        } catch (err) {
+          window.__NY_LOG__('bridge-err', String(err));
+        }
+        kick('bridge-immediate');
+        return true;
+      }
+      window.__NY_KICK__ = kick;
+      window.__NY_TRY_BRIDGE__ = tryBridge;
+      window.__NY_LOG__('head-script');
+      // Poll WeChat JS bridge ASAP: play() is often only unlocked once bridge is injected
+      var polls = 0;
+      var pollIv = setInterval(function () {
+        polls++;
+        if (tryBridge('poll' + (polls * 50) + 'ms') || polls >= 200) clearInterval(pollIv);
+      }, 50);
+      // Early gestureless play attempts cover X5's delayed media startup before bridge appears
+      [0, 100, 250, 500, 900, 1400, 2000, 2800].forEach(function (ms) {
+        setTimeout(function () { kick('early' + ms + 'ms'); }, ms);
+      });
+      document.addEventListener('WeixinJSBridgeReady', function () {
+        window.__NY_LOG__('WeixinJSBridgeReady');
+        tryBridge('ready-event');
+        kick('ready-event');
+      }, false);
+      document.addEventListener('DOMContentLoaded', function () {
+        window.__NY_LOG__('domcontentloaded');
+        kick('domcontentloaded');
+      }, false);
+    })();
+  </script>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -78,11 +161,20 @@
       100% { transform: scale(0.98); opacity: 0; }
     }
 
-    /* Lightweight first-frame poster: fades out as soon as the video renders */
+    /* Lightweight first-frame poster: fades out when REAL video playback renders */
     #poster-layer {
-      position: absolute; inset: 0; z-index: 6; pointer-events: none;
+      position: absolute; inset: 0; z-index: 6; pointer-events: none; overflow: hidden;
       background: #12060d url('./videos/newyear-poster-sm.jpg') center / cover no-repeat;
       transition: opacity 0.28s ease;
+    }
+    #poster-layer::after {
+      content: ''; position: absolute; left: 0; right: 0; top: -30%; height: 30%;
+      background: linear-gradient(180deg, transparent, rgba(255, 214, 102, 0.16), rgba(56, 232, 255, 0.18), transparent);
+      animation: posterScan 2.2s linear infinite; pointer-events: none;
+    }
+    @keyframes posterScan {
+      0% { transform: translateY(0); }
+      100% { transform: translateY(440%); }
     }
     #poster-layer.hide { opacity: 0; }
     #gl { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
@@ -184,28 +276,8 @@
 
   <script>
     (function () {
-      var v = document.getElementById('ny-video');
-      function kickPlay() {
-        if (!v) return;
-        try {
-          v.muted = true;
-          v.defaultMuted = true;
-          v.setAttribute('muted', '');
-          var p = v.play();
-          if (p && p.catch) p.catch(function () {});
-        } catch (e) {}
-      }
-      kickPlay();
-      if (window.WeixinJSBridge && window.WeixinJSBridge.invoke) {
-        window.WeixinJSBridge.invoke('getNetworkType', {}, kickPlay);
-      }
-      document.addEventListener('WeixinJSBridgeReady', function () {
-        if (window.WeixinJSBridge && window.WeixinJSBridge.invoke) {
-          window.WeixinJSBridge.invoke('getNetworkType', {}, kickPlay);
-        } else {
-          kickPlay();
-        }
-      }, false);
+      if (window.__NY_KICK__) window.__NY_KICK__('body-ready');
+      if (window.__NY_TRY_BRIDGE__) window.__NY_TRY_BRIDGE__('body-ready');
     })();
   </script>
   <script type="module" src="/src/newyear-ar.js"></script>

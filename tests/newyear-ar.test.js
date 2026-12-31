@@ -26,6 +26,10 @@ test('newyear-ar H5 supports WeChat inline video, direct camera trigger, and ded
   assert.match(html, /newyear-poster-sm\.jpg/);
   assert.match(html, /id="css-base"/);
   assert.match(html, /WeixinJSBridge/);
+  assert.match(html, /WeixinJSBridgeReady/);
+  assert.match(html, /window\.__NY_KICK__/);
+  assert.match(html, /setInterval\(/);
+  assert.match(html, /posterScan/);
   // Direct autoplay without any modal startup dialog or start button, and no legacy WebXR overlay
   assert.doesNotMatch(html, /id="poster-loader"|id="btn-tap-play"|id="xr-overlay"|id="btn-xr"/);
 
@@ -55,6 +59,16 @@ test('newyear-ar H5 supports WeChat inline video, direct camera trigger, and ded
   assert.match(engineJs, /Uint16Array/);
   assert.match(engineJs, /startCamera\(\)/);
   assert.match(engineJs, /newyear-video-support\.js/);
+  // Playback-start gating: poster/camera wait for REAL playback, not readyState>=2 preload,
+  // retries keep running while autoplay is blocked, and ?debug=1 exposes a timeline panel
+  assert.match(engineJs, /videoPlaybackStarted/);
+  assert.match(engineJs, /function isPlaybackRolling\(\)/);
+  assert.match(engineJs, /if \(!isPlaybackRolling\(\)\) return;/);
+  assert.match(engineJs, /addEventListener\('playing'/);
+  assert.match(engineJs, /if \(!danceVideo\.paused && videoHasFrame\) return;/);
+  assert.match(engineJs, /轻触画面立即播放/);
+  assert.match(engineJs, /debug-panel/);
+  assert.match(engineJs, /__NY_TIMELINE__/);
   // Single GL context on the real canvas; software renderers downgrade to 2D tier
   assert.match(engineJs, /glCanvas\.getContext\('webgl2'/);
   assert.match(engineJs, /swiftshader\|llvmpipe\|software/);

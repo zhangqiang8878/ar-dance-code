@@ -1,0 +1,16 @@
+<view class="home">
+  <view class="card">
+    <image class="poster" src="/assets/poster.jpg" mode="aspectFit" />
+    <view class="title">魏总全息实景 AR</view>
+    <view class="desc">微信原生 VisionKit 空间定位 · 无需追踪卡</view>
+
+    <view class="steps">
+      <view class="step">1. 点击下方按钮，授权摄像头与动作传感器</view>
+      <view class="step">2. 镜头对准地面或桌面，缓慢左右移动一下</view>
+      <view class="step">3. 全息人物自动固定在实景平面，可走近绕行观看</view>
+    </view>
+
+    <button class="enter-btn" bindtap="enterAR">进入实景 AR</button>
+    <view class="tip">首次扫描需 1~3 秒识别真实平面；2 秒未锁定平面也会先在相机前方空间位置固定播放</view>
+  </view>
+</view>

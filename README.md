@@ -32,27 +32,18 @@
 
 网页预览、相机模拟和卡片模式支持合成照片。支持 MediaRecorder 和 canvas.captureStream 的浏览器还可录制最多 15 秒无声视频，输出格式由浏览器决定。相机画面、录像和本地文件由浏览器处理，不上传。WebXR 和系统 AR 请使用设备自带拍摄功能。
 
-## 魏总全息热舞 AR 码（微信扫码专用：卡片图像追踪固定）
+## 魏总全息热舞 AR 码（微信原生空间 AR）
 
-独立入口 [wei-dance.html](wei-dance.html) 面向**微信「扫一扫」内置浏览器**场景设计：采用自托管 **MindAR 图像目标追踪** + 左右拼接 Alpha 抠像全息视频（`public/videos/wei-dance-sbs.mp4`，自带 AAC 原声，实时抠像与地面剪影投影）。
-
-微信 WebView 不支持 WebXR、陀螺仪权限和回调也不稳定，因此本页不使用无标记模拟平面固定，而是把二维码与高特征追踪图案印在**同一张卡片**上，用真实 6DoF 图像位姿把全息人物钉在卡片所在的物理位置：
-
-1. **物料即追踪目标**：用微信扫 `output/ar-card-wei-dance.png`（或 `public/ar-card-wei-dance.png`）上的二维码，微信内直接打开本页。卡片中央是干净留白的高容错二维码（`H` 级），四周是非对称高对比几何星座与四个唯一定位角标。旧版 `output/ar-code-wei-dance.png` 也已编进同一个 `.mind` 作为第二追踪目标（`targetIndex = 1`），已打印的旧码卡同样能锁定。
-2. **微信内锁定流程**：打开页面自动尝试开相机并加载本地 MindAR 引擎（`public/vendor/mindar/`，不请求外部 CDN、不需要陀螺仪权限）。若微信/iOS 拦截无手势的相机请求，页面弹出醒目的「开启相机并锁定卡片」按钮（一次点击完成授权）。镜头对准扫码的那张卡片后约 0.3–1 秒锁定，人物立于卡片实景之上，走近、后退、绕行、俯视均保持固定。
-3. **两种摆放姿态**：顶部「平放模式」（默认，卡片平放桌面，人物立于卡片中心，带接触阴影与动态剪影投影）与「竖放模式」（卡片竖直贴在屏幕/立牌上，人物立于卡片下沿）一键切换。全息平面绕自身竖直轴平滑朝向观众（底座位置不变），走动到侧面也不会看到镜像背面或纸片边缘。
-4. **丢失与兜底**：卡片离开视野时人物直接隐藏并显示底部引导（绝不跳回屏幕中央），重新对准后自动回到原位。底部「查看/保存追踪卡」可全屏展示或下载 `public/ar-card-wei-dance.png`（方便打印、或显示在电脑/另一台手机上）；「无卡预览」提供明确标注「非实景固定」的自由预览。双指缩放调节全息大小（0.5–2.2 倍），单指横向拖动微调朝向，「开声」或锁定后轻点画面开启原声。
+- **微信扫码 + 无卡片真空间固定（推荐）**：请使用仓库内的微信小程序工程 [`wechat-miniprogram/`](wechat-miniprogram/)（`xr-frame` + VisionKit `Plane` SLAM），微信扫**小程序码**直接进入 AR 相机，全息透明视频固定在真实地面/桌面三维坐标中（米制尺度，可走近绕行）。导入、AppID、预览/发布小程序码以及回填小程序码图片到 H5 的完整步骤见文档 **[docs/wei-miniprogram-ar.md](docs/wei-miniprogram-ar.md)**。
+- **H5 网页入口 [wei-dance.html](wei-dance.html)**：使用全息透明视频 `public/videos/wei-dance-sbs.mp4`（左彩色右 Alpha，自带 AAC 原声）。在支持 `immersive-ar` 的浏览器（如安卓 Chrome / ARCore）会显示「开启实景 AR」，走真 WebXR 无标记 SLAM 平面固定；在微信内置浏览器与 iOS Safari（截至 2026 年底均无网页 WebXR AR）明确显示为预览，并提供原生小程序入口与链接复制，不再用陀螺仪/光流假装固定在实景中，也不再依赖实体追踪卡。
+- 二维码图片 `output/ar-code-wei-dance*` 仍指向 `wei-dance.html`（普通 URL 二维码无法直接指定微信内置 H5 做 SLAM；微信内直达原生 AR 请用小程序码）。若希望扫现有 URL 二维码后一键/长按跳到小程序，把生成的 `wei-mini-qrcode.png` 放到 `public/` 部署即可在页面中直接长按识别。
 
 ```bash
-# 重新生成追踪卡与多目标 .mind（需本机有 Chrome/Edge 供离线编译脚本调用）
-npm run generate:wei-card
-# 仅重新生成纯二维码图（目标地址不变时无需重跑）
-npm run generate:wei-code
+npm run prepare:wei-mini   # 可选：重新生成小程序包内压缩视频与音轨（需 ffmpeg）
+npm run generate:wei-code  # 可选：重新生成 H5 URL 二维码图片
 npm test
 npm run build
 ```
-
-追踪目标文件为 `public/targets/wei-card.mind`（`scripts/compile-wei-target.mjs` 离线编译，内嵌两个目标），卡片生成脚本为 `scripts/generate-wei-tracking-card.mjs`（支持 `--url` 覆盖二维码地址，注意改地址后需重新生成卡片并重新编译 `.mind`）。3D 骨骼模型试验资源（`wei-dancer.glb` 与 `scripts/build-wei-dancer.mjs`）保留在仓库中，当前入口不加载。
 
 ## 开发和验证
 

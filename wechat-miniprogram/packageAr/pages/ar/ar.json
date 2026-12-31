@@ -1,0 +1,8 @@
+{
+  "navigationStyle": "custom",
+  "disableScroll": true,
+  "backgroundColor": "#000000",
+  "usingComponents": {
+    "wei-ar": "../../components/wei-ar/wei-ar"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "desc": "sitemap for Wei hologram AR mini program",
+  "rules": [
+    {
+      "action": "allow",
+      "page": "*"
+    }
+  ]
+}

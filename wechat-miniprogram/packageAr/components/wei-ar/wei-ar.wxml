@@ -1,0 +1,53 @@
+<xr-scene
+  id="xr-scene"
+  ar-system="modes:Plane; planeMode: 1; camera: Back"
+  bind:ready="handleReady"
+  bind:ar-ready="handleARReady"
+  bind:ar-error="handleARError"
+  bind:tick="handleTick"
+>
+  <xr-assets>
+    <xr-asset-load
+      type="video-texture"
+      asset-id="danceVideo"
+      src="/packageAr/assets/wei-dance-sbs.mp4"
+      options="autoPlay:true,loop:true"
+    />
+    <xr-asset-material asset-id="holoMat" effect="wei-sbs-holo" uniforms="u_videoMap: video-danceVideo" />
+    <xr-asset-material asset-id="reticleMat" effect="simple" uniforms="u_baseColorFactor:0.22 0.91 1 0.9" />
+    <xr-asset-material asset-id="ringSoftMat" effect="simple" uniforms="u_baseColorFactor:0.2 0.83 0.99 0.38" />
+  </xr-assets>
+
+  <xr-node>
+    <!-- ARSystem syncs this tracker node transform onto the detected horizontal plane under screen center -->
+    <xr-ar-tracker id="planeTracker" mode="Plane" bind:ar-tracker-switch="handleTrackerSwitch">
+      <xr-node id="reticleGroup" node-id="reticleGroup">
+        <xr-mesh geometry="weiRing" material="reticleMat" position="0 0.006 0" scale="0.5 1 0.5" states="alphaMode:BLEND,cullOn:false" />
+        <xr-mesh geometry="weiRing" material="ringSoftMat" position="0 0.005 0" scale="0.78 1 0.78" states="alphaMode:BLEND,cullOn:false" />
+      </xr-node>
+    </xr-ar-tracker>
+
+    <!-- Fixed world-space node: placeHere writes the SLAM plane pose once, afterwards it stays in world space -->
+    <xr-node id="placedRoot" node-id="placedRoot" visible="false">
+      <xr-mesh
+        geometry="plane"
+        material="holoMat"
+        position="0 0.76 0"
+        rotation="90 0 0"
+        scale="0.98 1 1.52"
+        states="alphaMode:BLEND,cullOn:false"
+      />
+      <xr-mesh geometry="weiRing" material="ringSoftMat" position="0 0.004 0" scale="0.62 1 0.62" states="alphaMode:BLEND,cullOn:false" />
+    </xr-node>
+
+    <xr-camera
+      id="camera"
+      node-id="camera"
+      background="ar"
+      is-ar-camera
+      clear-color="0 0 0 1"
+      near="0.05"
+      far="100"
+    />
+  </xr-node>
+</xr-scene>

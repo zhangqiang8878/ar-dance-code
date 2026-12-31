@@ -1,47 +1,47 @@
 import * as THREE from 'three';
 
 const VIDEO_URL = './videos/wei-dance-sbs.mp4';
-const CARD_IMG_URL = './ar-card-wei-dance.png';
-const HOLO_HEIGHT_CARD = 0.9; // Hologram video height measured in card-width units
+const SUBJECT_HEIGHT = 1.6; // meters in WebXR world space
 
 const camEl = document.getElementById('cam');
 const glHost = document.getElementById('gl');
 const spinnerEl = document.getElementById('spinner');
 const btnAudio = document.getElementById('btn-audio');
-const btnPose = document.getElementById('btn-pose');
-const btnCard = document.getElementById('btn-card');
-const trackHud = document.getElementById('track-hud');
-const trackTitle = document.getElementById('track-title');
-const trackSub = document.getElementById('track-sub');
-const trackThumb = document.getElementById('track-thumb');
-const btnViewCard = document.getElementById('btn-view-card');
-const btnFreeHud = document.getElementById('btn-free-hud');
-const lockBadge = document.getElementById('lock-badge');
-const lockText = document.getElementById('lock-text');
-const startCta = document.getElementById('start-cta');
-const btnStartCam = document.getElementById('btn-start-cam');
+const xrCta = document.getElementById('xr-cta');
+const btnStartXr = document.getElementById('btn-start-xr');
+const guideCard = document.getElementById('guide-card');
+const guideTitle = document.getElementById('guide-title');
+const guideDesc = document.getElementById('guide-desc');
+const btnMini = document.getElementById('btn-mini');
+const btnChrome = document.getElementById('btn-chrome');
+const btnCopyLink = document.getElementById('btn-copy-link');
 const hintEl = document.getElementById('hint');
-const previewBanner = document.getElementById('preview-banner');
-const cardModal = document.getElementById('card-modal');
-const btnCloseCard = document.getElementById('btn-close-card');
+const miniModal = document.getElementById('mini-modal');
+const miniQrImg = document.getElementById('mini-qr-img');
+const miniQrMissing = document.getElementById('mini-qr-missing');
+const btnCloseMini = document.getElementById('btn-close-mini');
+
+const xrOverlay = document.getElementById('xr-overlay');
+const xrStatus = document.getElementById('xr-status');
+const btnXrExit = document.getElementById('btn-xr-exit');
+const btnXrAudio = document.getElementById('btn-xr-audio');
+const btnXrRescan = document.getElementById('btn-xr-rescan');
 
 const lowPower =
   (typeof navigator !== 'undefined' && navigator.deviceMemory <= 4) ||
   (typeof navigator !== 'undefined' && navigator.hardwareConcurrency <= 4);
 
 let hintTimer = null;
-function showHint(msg, autoHideMs = 2400) {
+function showHint(msg, ms = 2400) {
   if (!msg) return;
   hintEl.textContent = msg;
   hintEl.classList.add('show');
   clearTimeout(hintTimer);
-  if (autoHideMs > 0) {
-    hintTimer = setTimeout(() => hintEl.classList.remove('show'), autoHideMs);
-  }
+  if (ms > 0) hintTimer = setTimeout(() => hintEl.classList.remove('show'), ms);
 }
 
 // ============================================================================
-// 1. SBS Alpha-Split Hologram Video & Projected Shadow Shaders
+// 1. SBS Alpha-Split Hologram Video Texture & Shaders
 // ============================================================================
 const danceVideo = document.createElement('video');
 danceVideo.crossOrigin = 'anonymous';
@@ -61,7 +61,7 @@ videoTexture.magFilter = THREE.LinearFilter;
 videoTexture.colorSpace = THREE.SRGBColorSpace;
 videoTexture.generateMipmaps = false;
 
-const SBS_VERTEX_SHADER = /* glsl */ `
+const VERT_SRC = /* glsl */ `
   varying vec2 vUv;
   void main() {
     vUv = uv;
@@ -69,11 +69,10 @@ const SBS_VERTEX_SHADER = /* glsl */ `
   }
 `;
 
-const SBS_FRAGMENT_SHADER = /* glsl */ `
+const SBS_FRAG = /* glsl */ `
   precision highp float;
   uniform sampler2D uVideoTex;
   uniform vec2 uTexelSize;
-  uniform float uOpacity;
   varying vec2 vUv;
 
   float sampleAlpha(vec2 uv) {
@@ -97,18 +96,16 @@ const SBS_FRAGMENT_SHADER = /* glsl */ `
     float alpha = smoothstep(0.06, 0.94, aAvg);
     float borderX = smoothstep(0.0, 0.012, vUv.x) * smoothstep(1.0, 0.988, vUv.x);
     float borderTop = smoothstep(1.0, 0.988, vUv.y);
-    alpha *= borderX * borderTop * uOpacity;
+    alpha *= borderX * borderTop;
     if (alpha < 0.015) discard;
 
-    rgb *= mix(0.92, 1.0, smoothstep(0.0, 0.035, vUv.y));
     gl_FragColor = vec4(rgb, alpha);
   }
 `;
 
-const SHADOW_FRAGMENT_SHADER = /* glsl */ `
+const SHADOW_FRAG = /* glsl */ `
   precision highp float;
   uniform sampler2D uVideoTex;
-  uniform float uShadowOpacity;
   varying vec2 vUv;
 
   float sampleMask(vec2 uv) {
@@ -124,27 +121,19 @@ const SHADOW_FRAGMENT_SHADER = /* glsl */ `
     float s = sampleMask(p) * 2.0;
     s += sampleMask(p + vec2(blur, 0.0)) + sampleMask(p - vec2(blur, 0.0));
     s += sampleMask(p + vec2(0.0, blur)) + sampleMask(p - vec2(0.0, blur));
-    s += sampleMask(p + vec2(blur, blur) * 0.7) + sampleMask(p - vec2(blur, blur) * 0.7);
-    s += sampleMask(p + vec2(blur, -blur) * 0.7) + sampleMask(p - vec2(blur, -blur) * 0.7);
-    s /= 10.0;
+    s /= 6.0;
     float fade = (1.0 - smoothstep(0.18, 0.98, p.y)) * smoothstep(0.0, 0.05, p.y);
-    float alpha = smoothstep(0.08, 0.85, s) * fade * uShadowOpacity;
+    float alpha = smoothstep(0.08, 0.85, s) * fade * 0.32;
     if (alpha < 0.005) discard;
     gl_FragColor = vec4(0.02, 0.03, 0.06, alpha);
   }
 `;
 
 // ============================================================================
-// 2. Three Scene (MindAR model-view space: camera fixed at origin, near 10 far 1e5)
+// 2. Three Scene (WebXR mode reuses same scene with renderer.xr camera control)
 // ============================================================================
 const scene = new THREE.Scene();
-const w0 = glHost.clientWidth || window.innerWidth;
-const h0 = glHost.clientHeight || window.innerHeight;
-const camera = new THREE.PerspectiveCamera(45, w0 / h0, 10, 100000);
-camera.matrixAutoUpdate = false;
-camera.matrix.identity();
-camera.matrixWorld.identity();
-camera.matrixWorldInverse.identity();
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.05, 60);
 
 const renderer = new THREE.WebGLRenderer({
   alpha: true,
@@ -152,155 +141,95 @@ const renderer = new THREE.WebGLRenderer({
   powerPreference: 'high-performance',
 });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowPower ? 1.25 : 2));
-renderer.setSize(w0, h0);
+renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;';
 glHost.appendChild(renderer.domElement);
 
-// Anchor driven directly by MindAR worldMatrix * targetPostMatrix
 const anchor = new THREE.Group();
 anchor.visible = false;
-anchor.matrixAutoUpdate = false;
 scene.add(anchor);
 
-// Pose adapter: stands video upright relative to table card or vertical screen card
-const poseGroup = new THREE.Group();
-anchor.add(poseGroup);
-
-const yawGroup = new THREE.Group();
-poseGroup.add(yawGroup);
-
-const scaleGroup = new THREE.Group();
-yawGroup.add(scaleGroup);
+const figurePivot = new THREE.Group();
+anchor.add(figurePivot);
 
 const sbsMaterial = new THREE.ShaderMaterial({
   uniforms: {
     uVideoTex: { value: videoTexture },
     uTexelSize: { value: new THREE.Vector2(1 / 560, 1 / 864) },
-    uOpacity: { value: 1.0 },
   },
-  vertexShader: SBS_VERTEX_SHADER,
-  fragmentShader: SBS_FRAGMENT_SHADER,
+  vertexShader: VERT_SRC,
+  fragmentShader: SBS_FRAG,
   transparent: true,
   side: THREE.DoubleSide,
   depthWrite: true,
 });
-
 const subjectMesh = new THREE.Mesh(
-  new THREE.PlaneGeometry(HOLO_HEIGHT_CARD * (560 / 864), HOLO_HEIGHT_CARD).translate(
-    0,
-    HOLO_HEIGHT_CARD / 2,
-    0
-  ),
+  new THREE.PlaneGeometry(SUBJECT_HEIGHT * (560 / 864), SUBJECT_HEIGHT).translate(0, SUBJECT_HEIGHT / 2, 0),
   sbsMaterial
 );
 subjectMesh.renderOrder = 3;
-scaleGroup.add(subjectMesh);
+figurePivot.add(subjectMesh);
 
-// Floor effects live on poseGroup's y=0 plane (card surface in flat mode)
-const floorGroup = new THREE.Group();
-poseGroup.add(floorGroup);
-
-const aoCanvas = document.createElement('canvas');
-aoCanvas.width = 128;
-aoCanvas.height = 128;
-const aoCtx = aoCanvas.getContext('2d');
-const aoGrad = aoCtx.createRadialGradient(64, 64, 6, 64, 64, 60);
-aoGrad.addColorStop(0, 'rgba(0, 0, 0, 0.48)');
-aoGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.2)');
-aoGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-aoCtx.fillStyle = aoGrad;
-aoCtx.fillRect(0, 0, 128, 128);
-
-const contactShadow = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.72, 0.44),
+const floorRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.38, 0.415, 64).rotateX(-Math.PI / 2),
   new THREE.MeshBasicMaterial({
-    map: new THREE.CanvasTexture(aoCanvas),
-    transparent: true,
-    depthWrite: false,
+    color: 0x38e8ff, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false,
   })
 );
-contactShadow.rotation.x = -Math.PI / 2;
-contactShadow.position.y = 0.002;
-floorGroup.add(contactShadow);
+floorRing.position.y = 0.005;
+anchor.add(floorRing);
 
-const stageRingMat = new THREE.MeshBasicMaterial({
-  color: 0x38e8ff,
-  transparent: true,
-  opacity: 0.42,
-  side: THREE.DoubleSide,
-  depthWrite: false,
-});
-const stageRing = new THREE.Mesh(
-  new THREE.RingGeometry(0.31, 0.335, 64).rotateX(-Math.PI / 2),
-  stageRingMat
+const shadowMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(SUBJECT_HEIGHT * 0.75, SUBJECT_HEIGHT * 0.55).rotateX(-Math.PI / 2),
+  new THREE.ShaderMaterial({
+    uniforms: { uVideoTex: { value: videoTexture } },
+    vertexShader: VERT_SRC,
+    fragmentShader: SHADOW_FRAG,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
 );
-stageRing.position.y = 0.004;
-floorGroup.add(stageRing);
+shadowMesh.position.set(0, 0.003, -SUBJECT_HEIGHT * 0.26);
+shadowMesh.renderOrder = 1;
+anchor.add(shadowMesh);
 
-const rippleMat = new THREE.MeshBasicMaterial({
-  color: 0x34d399,
-  transparent: true,
-  opacity: 0,
-  side: THREE.DoubleSide,
-  depthWrite: false,
-});
-const rippleRing = new THREE.Mesh(
-  new THREE.RingGeometry(0.32, 0.365, 64).rotateX(-Math.PI / 2),
-  rippleMat
+// Scan reticle on real SLAM plane in WebXR
+const reticle = new THREE.Group();
+reticle.visible = false;
+scene.add(reticle);
+const reticleRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.14, 0.18, 48).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0x38e8ff, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
 );
-rippleRing.position.y = 0.005;
-floorGroup.add(rippleRing);
-
-const shadowMaterial = new THREE.ShaderMaterial({
-  uniforms: {
-    uVideoTex: { value: videoTexture },
-    uShadowOpacity: { value: 0.32 },
-  },
-  vertexShader: SBS_VERTEX_SHADER,
-  fragmentShader: SHADOW_FRAGMENT_SHADER,
-  transparent: true,
-  depthWrite: false,
-  side: THREE.DoubleSide,
-});
-const castShadowMesh = new THREE.Mesh(
-  new THREE.PlaneGeometry(HOLO_HEIGHT_CARD * 0.72, HOLO_HEIGHT_CARD * 0.5).rotateX(-Math.PI / 2),
-  shadowMaterial
+reticle.add(reticleRing);
+const reticleInner = new THREE.Mesh(
+  new THREE.RingGeometry(0.03, 0.05, 32).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, depthWrite: false, side: THREE.DoubleSide })
 );
-castShadowMesh.position.set(0, 0.003, -HOLO_HEIGHT_CARD * 0.24);
-castShadowMesh.renderOrder = 1;
-floorGroup.add(castShadowMesh);
-
-// Subtle grid shown only in explicit free preview mode
-const freeGrid = new THREE.GridHelper(4, 16, 0x38e8ff, 0x1e293b);
-freeGrid.position.y = -0.002;
-freeGrid.material.transparent = true;
-freeGrid.material.opacity = 0.25;
-freeGrid.visible = false;
-floorGroup.add(freeGrid);
+reticleInner.position.y = 0.002;
+reticle.add(reticleInner);
 
 function syncVideoAspect() {
   if (!danceVideo.videoWidth || !danceVideo.videoHeight) return;
   const singleW = danceVideo.videoWidth * 0.5;
   const singleH = danceVideo.videoHeight;
-  const aspect = THREE.MathUtils.clamp(singleW / singleH, 0.3, 1.4);
+  const aspect = THREE.MathUtils.clamp(singleW / singleH, 0.35, 1.4);
   sbsMaterial.uniforms.uTexelSize.value.set(1 / singleW, 1 / singleH);
-
-  const width = HOLO_HEIGHT_CARD * aspect;
   subjectMesh.geometry.dispose();
-  subjectMesh.geometry = new THREE.PlaneGeometry(width, HOLO_HEIGHT_CARD).translate(0, HOLO_HEIGHT_CARD / 2, 0);
+  subjectMesh.geometry = new THREE.PlaneGeometry(SUBJECT_HEIGHT * aspect, SUBJECT_HEIGHT).translate(0, SUBJECT_HEIGHT / 2, 0);
 }
 
 // ============================================================================
-// 3. Video Playback & Audio
+// 3. Video & Audio Playback
 // ============================================================================
 let videoLoaded = false;
-let audioUnlocked = false;
 
-function updateAudioButton() {
-  const isMuted = danceVideo.muted;
-  btnAudio.textContent = isMuted ? '🔇 开声' : '🔊 静音';
-  btnAudio.classList.toggle('accent', isMuted);
+function updateAudioLabels() {
+  const label = danceVideo.muted ? '🔇 开声' : '🔊 静音';
+  btnAudio.textContent = label;
+  btnXrAudio.textContent = label;
 }
 
 async function ensureVideoPlaying() {
@@ -310,25 +239,23 @@ async function ensureVideoPlaying() {
       await danceVideo.play();
     } catch {
       danceVideo.muted = true;
-      updateAudioButton();
+      updateAudioLabels();
       await danceVideo.play().catch(() => {});
     }
   }
 }
 
-function unmuteFromGesture(showFeedback = true) {
+function unmuteFromGesture() {
   if (!videoLoaded) return;
   danceVideo.muted = false;
-  audioUnlocked = true;
-  updateAudioButton();
+  updateAudioLabels();
   ensureVideoPlaying();
-  if (showFeedback) showHint('已开启原声音乐', 1400);
+  showHint('已开启原声音乐', 1400);
 }
 
 function toggleAudio() {
   danceVideo.muted = !danceVideo.muted;
-  audioUnlocked = !danceVideo.muted;
-  updateAudioButton();
+  updateAudioLabels();
   ensureVideoPlaying();
 }
 
@@ -338,11 +265,13 @@ function loadDanceVideo() {
       cleanup();
       videoLoaded = true;
       syncVideoAspect();
+      spinnerEl.classList.add('hide');
       ensureVideoPlaying();
       resolve(true);
     };
     const onErr = () => {
       cleanup();
+      spinnerEl.classList.add('hide');
       showHint('舞蹈视频加载失败，请刷新重试', 4000);
       resolve(false);
     };
@@ -358,557 +287,404 @@ function loadDanceVideo() {
 }
 
 // ============================================================================
-// 4. MindAR Image-Target Tracking (WeChat friendly: no WebXR / IMU required)
+// 4. Non-WebXR Preview (honest screen preview, never claims physical anchoring)
 // ============================================================================
-let controller = null;
-let targetDimensions = [];
-let postMatrices = [];
-let isEngineActive = false;
-let engineStarting = false;
-let cameraStream = null;
+let previewStream = null;
+let previewMode = true;
+let previewScale = 1.0;
 
-// mode: 'card' (MindAR card tracking) | 'free' (explicit non-anchored preview)
-let mode = 'card';
-let poseMode = 'flat'; // 'flat' (card lying flat on table) | 'vertical' (card upright on screen/stand)
-let hasLock = false;
-let activeTargetIndex = -1;
-let hRatio = 880 / 660;
-let popProgress = 1;
-let rippleProgress = 1;
-let userScale = 1.0;
-let currentScale = 1.0;
-let targetYawOffset = 0;
-let currentYawOffset = 0;
-let autoYaw = 0;
-const viewerLocalTmp = new THREE.Vector3();
-
-function buildPostMatrices() {
-  postMatrices = targetDimensions.map(([tw, th]) =>
-    new THREE.Matrix4()
-      .makeTranslation(tw / 2, th / 2, 0)
-      .multiply(new THREE.Matrix4().makeScale(tw, tw, tw))
-  );
-}
-
-function applyPoseMode() {
-  btnPose.textContent = poseMode === 'flat' ? '平放模式' : '竖放模式';
-  btnPose.classList.toggle('active-mode', poseMode === 'vertical');
-
-  if (mode === 'free') {
-    poseGroup.rotation.set(0, 0, 0);
-    poseGroup.position.set(0, 0, 0);
-    floorGroup.visible = true;
-    freeGrid.visible = true;
-    lockText.textContent = '自由预览';
-    return;
-  }
-
-  freeGrid.visible = false;
-  if (poseMode === 'flat') {
-    // Card lying flat: card +Z points up out of table -> pose +Y rotated to +Z
-    poseGroup.rotation.set(Math.PI / 2, 0, 0);
-    poseGroup.position.set(0, 0, 0);
-    floorGroup.visible = true;
-  } else {
-    // Card standing upright: card +Y is world up, feet near card bottom edge
-    poseGroup.rotation.set(0, 0, 0);
-    poseGroup.position.set(0, -hRatio / 2 + 0.04, 0.015);
-    floorGroup.visible = false;
-  }
-  if (hasLock) {
-    lockText.textContent = poseMode === 'flat' ? '已固定在卡片 · 平放' : '已固定在卡片 · 竖放';
-  }
-}
-
-function showGuidance(title, sub) {
-  trackTitle.textContent = title;
-  trackSub.textContent = sub;
-  trackHud.classList.remove('hidden');
-  lockBadge.classList.remove('show');
-}
-
-function handleLock(targetIdx) {
-  hasLock = true;
-  popProgress = 0.02;
-  rippleProgress = 0;
-  anchor.visible = true;
-  trackHud.classList.add('hidden');
-  lockBadge.classList.add('show');
-  applyPoseMode();
-  ensureVideoPlaying();
-  showHint(danceVideo.muted ? '已锁定卡片 · 点「开声」播放原声 · 双指缩放' : '已锁定卡片实景位置', 2200);
-}
-
-function handleLost() {
-  if (!hasLock && !anchor.visible) return;
-  hasLock = false;
-  anchor.visible = false;
-  rippleMat.opacity = 0;
-  if (mode === 'card') {
-    showGuidance('卡片已离开视野', '将镜头重新对准追踪卡片，人物会自动回到卡片原位');
-  }
-}
-
-const tmpWorld = new THREE.Matrix4();
-const tmpMvp = new THREE.Matrix4();
-
-async function requestCameraStream() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    throw new Error('当前环境不支持调用摄像头');
-  }
-  const attempts = [
-    { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } },
-    { audio: false, video: { facingMode: 'environment' } },
-    { audio: false, video: true },
-  ];
-  let lastErr = null;
-  for (const constraints of attempts) {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
-      if (cameraStream) {
-        cameraStream.getTracks().forEach((t) => t.stop());
-      }
-      cameraStream = stream;
-      camEl.srcObject = stream;
-      camEl.muted = true;
-      await camEl.play();
-      if (camEl.videoWidth && camEl.videoHeight) {
-        camEl.setAttribute('width', String(camEl.videoWidth));
-        camEl.setAttribute('height', String(camEl.videoHeight));
-      }
-      camEl.classList.add('live');
-      return true;
-    } catch (err) {
-      lastErr = err;
-      if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') break;
-    }
-  }
-  throw lastErr || new Error('摄像头开启失败');
-}
-
-async function startCardTracking() {
-  if (mode !== 'card') mode = 'card';
-  previewBanner.classList.remove('show');
-  startCta.classList.add('hidden');
-  applyPoseMode();
-
-  if (isEngineActive && controller) {
-    if (hasLock) {
-      anchor.visible = true;
-      trackHud.classList.add('hidden');
-      lockBadge.classList.add('show');
-    } else {
-      showGuidance('请将镜头对准追踪卡片', '对准你扫码的那张卡片，人物会自动固定在卡片上');
-    }
-    return true;
-  }
-  if (engineStarting) return false;
-
-  engineStarting = true;
-  showGuidance('正在初始化 AR 追踪…', '首次加载本地识别模型需几秒钟，请稍候');
-  trackThumb.src = CARD_IMG_URL;
-
+async function startPreviewCamera() {
+  if (xrSession || previewStream || !navigator.mediaDevices?.getUserMedia) return;
   try {
-    if (!cameraStream) {
-      try {
-        await requestCameraStream();
-      } catch (camErr) {
-        spinnerEl.classList.add('hide');
-        engineStarting = false;
-        if (camErr?.name === 'NotAllowedError' || camErr?.name === 'PermissionDeniedError') {
-          showGuidance('需要摄像头权限', '授权后对准追踪卡片即可固定全息人物');
-        } else {
-          showGuidance('相机暂未能自动开启', '点击下方按钮或轻点屏幕开启相机');
-        }
-        startCta.classList.remove('hidden');
-        return false;
-      }
-    }
+    previewStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' } },
+    });
+    camEl.srcObject = previewStream;
+    await camEl.play().catch(() => {});
+    camEl.classList.add('live');
+    document.getElementById('fallback-floor').style.display = 'none';
+  } catch {
+    // Stay on dark studio preview
+  }
+}
 
-    if (!camEl.videoWidth || !camEl.videoHeight) {
-      await new Promise((resolve) => {
-        if (camEl.readyState >= 1 && camEl.videoWidth) return resolve();
-        camEl.addEventListener('loadedmetadata', resolve, { once: true });
-        setTimeout(resolve, 1500);
-      });
-    }
+function stopPreviewCamera() {
+  if (previewStream) {
+    previewStream.getTracks().forEach((t) => t.stop());
+    previewStream = null;
+  }
+  camEl.srcObject = null;
+  camEl.classList.remove('live');
+  document.getElementById('fallback-floor').style.display = '';
+}
 
-    const mindarUrl = new URL('./vendor/mindar/mindar-image.prod.js', window.location.href).href;
-    const targetUrl = new URL('./targets/wei-card.mind', window.location.href).href;
-    const [{ Controller }] = await Promise.all([
-      import(/* @vite-ignore */ mindarUrl),
-      videoLoaded ? Promise.resolve() : loadDanceVideo(),
-    ]);
+function placePreviewAnchor() {
+  previewMode = true;
+  camera.position.set(0, 1.25, 1.4);
+  camera.lookAt(0, 0.78, -1.6);
+  camera.updateMatrixWorld();
+  anchor.position.set(0, 0, -1.6);
+  anchor.scale.setScalar(previewScale);
+  figurePivot.rotation.y = 0;
+  anchor.visible = true;
+}
 
-    if (!controller) {
-      controller = new Controller({
-        inputWidth: camEl.videoWidth || 1280,
-        inputHeight: camEl.videoHeight || 720,
-        filterMinCF: 0.0008,
-        filterBeta: 0.008,
-        warmupTolerance: 4,
-        missTolerance: 10,
-        maxTrack: 1,
-        onUpdate: (data) => {
-          if (data.type !== 'updateMatrix' || mode !== 'card' || !isEngineActive) return;
-          if (data.worldMatrix) {
-            const ti = data.targetIndex;
-            const dims = targetDimensions[ti];
-            if (!dims) return;
-            if (activeTargetIndex !== ti) {
-              activeTargetIndex = ti;
-              hRatio = dims[1] / dims[0];
-              applyPoseMode();
-            }
-            tmpWorld.fromArray(data.worldMatrix);
-            tmpMvp.multiplyMatrices(tmpWorld, postMatrices[ti]);
-            anchor.matrix.copy(tmpMvp);
+// ============================================================================
+// 5. True Markerless SLAM AR via WebXR (ARCore browsers, e.g. Android Chrome)
+// ============================================================================
+let xrSession = null;
+let xrHitSource = null;
+let xrRefSpace = null;
+let xrPlaced = false;
+let xrScanStart = 0;
+let xrLastHitPos = null;
+let xrLastHitTime = 0;
+let xrFirstHitSeenTime = null;
+let xrViewerMatrix = new THREE.Matrix4();
+let xrCameraPos = new THREE.Vector3();
+let currentXrYaw = 0;
 
-            const wasLocked = hasLock;
-            hasLock = true;
-            anchor.visible = true;
-            if (!wasLocked) {
-              handleLock(ti);
-            }
-          } else {
-            handleLost();
-          }
-        },
-      });
-
-      showGuidance('正在编译追踪目标…', '正在加载卡片特征数据');
-      const info = await controller.addImageTargets(targetUrl);
-      targetDimensions = info.dimensions || [];
-      buildPostMatrices();
-      if (targetDimensions[0]) hRatio = targetDimensions[0][1] / targetDimensions[0][0];
-      applyPoseMode();
-
-      resize();
-      showGuidance('正在预热识别引擎…', '马上就能识别追踪卡片');
-      await controller.dummyRun(camEl);
-    }
-
-    isEngineActive = true;
-    engineStarting = false;
-    spinnerEl.classList.add('hide');
-    startCta.classList.add('hidden');
-    hasLock = false;
-    anchor.visible = false;
-    controller.processVideo(camEl);
-    resize();
-    showGuidance('请将镜头对准追踪卡片', '对准你扫码的那张卡片（打印件或屏幕展示均可）');
-    return true;
-  } catch (err) {
-    console.error('[Wei AR] Tracking init failed:', err);
-    engineStarting = false;
-    isEngineActive = false;
-    spinnerEl.classList.add('hide');
-    showHint('追踪引擎启动失败：' + (err?.message || '未知错误'), 4500);
-    showGuidance('AR 追踪启动失败', '可检查网络后刷新重试，或先进入无卡预览');
+async function detectWebXr() {
+  if (!navigator.xr?.isSessionSupported) return false;
+  try {
+    return await navigator.xr.isSessionSupported('immersive-ar');
+  } catch {
     return false;
   }
 }
 
-function enterFreePreview() {
-  mode = 'free';
-  hasLock = false;
-  previewBanner.classList.add('show');
-  trackHud.classList.add('hidden');
-  lockBadge.classList.remove('show');
-  startCta.classList.add('hidden');
-  ensureVideoPlaying();
+function computeXrDefaultPoint(viewerMatrix) {
+  const m = viewerMatrix.elements;
+  const px = m[12], py = m[13], pz = m[14];
+  let fx = -m[8], fz = -m[10];
+  const len = Math.hypot(fx, fz);
+  if (len > 1e-6) { fx /= len; fz /= len; } else { fx = 0; fz = -1; }
+  const dist = 2.2;
+  return new THREE.Vector3(px + fx * dist, py - 1.35, pz + fz * dist);
+}
 
-  // Fixed in-view placement, clearly labeled as non-anchored preview
-  poseMode = 'flat';
-  applyPoseMode();
-  freeGrid.visible = true;
-  anchor.matrix
-    .makeTranslation(0, -62, -300)
-    .multiply(new THREE.Matrix4().makeScale(150, 150, 150));
+function placeInXr(point) {
+  anchor.position.copy(point);
+  const xrCam = renderer.xr.getCamera();
+  xrCam.getWorldPosition(xrCameraPos);
+  currentXrYaw = Math.atan2(xrCameraPos.x - point.x, xrCameraPos.z - point.z);
+  figurePivot.rotation.y = currentXrYaw;
+  anchor.scale.setScalar(1.0);
   anchor.visible = true;
-  popProgress = 1;
-  userScale = 1.0;
-  currentScale = 1.0;
+  reticle.visible = false;
+  xrPlaced = true;
+  xrStatus.textContent = '已 6DoF 固定在真实空间 · 可走近绕行观看';
+  ensureVideoPlaying();
+  unmuteFromGesture();
 }
 
-function exitFreePreview() {
-  mode = 'card';
-  previewBanner.classList.remove('show');
-  freeGrid.visible = false;
-  hasLock = false;
+function resetXrPlacement() {
+  xrPlaced = false;
+  xrLastHitPos = null;
+  xrFirstHitSeenTime = null;
+  xrScanStart = performance.now();
   anchor.visible = false;
-  applyPoseMode();
-  startCardTracking();
+  xrStatus.textContent = '移动手机扫描地面/桌面… 对准即可自动固定，轻点立即放置';
 }
 
-function resize() {
-  const cw = glHost.clientWidth || window.innerWidth;
-  const ch = glHost.clientHeight || window.innerHeight;
-  renderer.setSize(cw, ch);
+async function startWebXr() {
+  if (xrSession || !navigator.xr) return;
+  btnStartXr.disabled = true;
+  try {
+    stopPreviewCamera();
+    guideCard.classList.add('hidden');
+    xrCta.classList.add('hidden');
+    document.getElementById('preview-banner').style.display = 'none';
 
-  if (mode === 'free' || !controller || !camEl.videoWidth) {
-    camera.fov = 45;
-    camera.aspect = cw / ch;
-    camera.updateProjectionMatrix();
-    if (camEl.videoWidth) {
-      camEl.style.top = '0px';
-      camEl.style.left = '0px';
-      camEl.style.width = `${cw}px`;
-      camEl.style.height = `${ch}px`;
+    const session = await navigator.xr.requestSession('immersive-ar', {
+      optionalFeatures: ['hit-test', 'local-floor', 'dom-overlay'],
+      domOverlay: { root: xrOverlay },
+    });
+
+    xrSession = session;
+    renderer.xr.enabled = true;
+    renderer.xr.setReferenceSpaceType('local');
+    await renderer.xr.setSession(session);
+    xrRefSpace = await session.requestReferenceSpace('local');
+
+    xrHitSource = null;
+    try {
+      const viewerSpace = await session.requestReferenceSpace('viewer');
+      if (session.requestHitTestSource) {
+        xrHitSource = await session.requestHitTestSource({ space: viewerSpace });
+      }
+    } catch {
+      xrHitSource = null;
     }
-    return;
-  }
 
-  const vw = camEl.videoWidth;
-  const vh = camEl.videoHeight;
-  camEl.setAttribute('width', String(vw));
-  camEl.setAttribute('height', String(vh));
-  const videoRatio = vw / vh;
-  const containerRatio = cw / ch;
-  let dispW, dispH;
-  if (videoRatio > containerRatio) {
-    dispH = ch;
-    dispW = dispH * videoRatio;
-  } else {
-    dispW = cw;
-    dispH = dispW / videoRatio;
-  }
-
-  const proj = controller.getProjectionMatrix();
-  const inputRatio = controller.inputWidth / controller.inputHeight;
-  const scaleFactor =
-    inputRatio > containerRatio ? vw / controller.inputWidth : vh / controller.inputHeight;
-  let visibleH;
-  if (inputRatio > containerRatio) {
-    visibleH = ch * scaleFactor;
-  } else {
-    visibleH = (cw / controller.inputWidth) * controller.inputHeight * scaleFactor;
-  }
-
-  const fovScale = ch / visibleH;
-  const fov = (2 * Math.atan((1 / proj[5]) * fovScale) * 180) / Math.PI;
-
-  camera.fov = fov;
-  camera.near = 10;
-  camera.far = 100000;
-  camera.aspect = cw / ch;
-  camera.updateProjectionMatrix();
-
-  camEl.style.top = `${-(dispH - ch) / 2}px`;
-  camEl.style.left = `${-(dispW - cw) / 2}px`;
-  camEl.style.width = `${dispW}px`;
-  camEl.style.height = `${dispH}px`;
-}
-
-// ============================================================================
-// 5. Gestures & UI Bindings
-// ============================================================================
-function bindControls() {
-  const el = renderer.domElement;
-  const pointers = new Map();
-  let lastPinchDist = null;
-  let lastSingleX = null;
-  let downPos = null;
-  let dragged = false;
-
-  const unlockAudioOnTouch = () => {
+    xrOverlay.classList.add('active');
+    reticle.matrixAutoUpdate = false;
+    resetXrPlacement();
     ensureVideoPlaying();
-  };
 
-  el.addEventListener('pointerdown', (e) => {
-    unlockAudioOnTouch();
-    el.setPointerCapture?.(e.pointerId);
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointers.size === 1) {
-      lastSingleX = e.clientX;
-      downPos = { x: e.clientX, y: e.clientY };
-      dragged = false;
-      lastPinchDist = null;
-    } else if (pointers.size === 2) {
-      const [a, b] = Array.from(pointers.values());
-      lastPinchDist = Math.hypot(a.x - b.x, a.y - b.y);
-      dragged = true;
-    }
-  });
-
-  el.addEventListener('pointermove', (e) => {
-    if (!pointers.has(e.pointerId)) return;
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-    if (pointers.size === 1 && lastSingleX !== null) {
-      const dx = e.clientX - lastSingleX;
-      lastSingleX = e.clientX;
-      if (downPos && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 10) dragged = true;
-      if (dragged && anchor.visible) {
-        targetYawOffset = THREE.MathUtils.clamp(targetYawOffset + dx * 0.008, -1.1, 1.1);
+    session.addEventListener('select', () => {
+      if (xrPlaced) return;
+      if (reticle.visible) {
+        placeInXr(new THREE.Vector3().setFromMatrixPosition(reticle.matrix));
+      } else {
+        placeInXr(computeXrDefaultPoint(xrViewerMatrix));
       }
-    } else if (pointers.size === 2) {
-      const [a, b] = Array.from(pointers.values());
-      const dist = Math.hypot(a.x - b.x, a.y - b.y);
-      if (lastPinchDist && dist > 10) {
-        userScale = THREE.MathUtils.clamp(userScale * (dist / lastPinchDist), 0.5, 2.2);
+    });
+
+    session.addEventListener('end', () => {
+      xrHitSource?.cancel?.();
+      xrHitSource = null;
+      xrSession = null;
+      xrPlaced = false;
+      renderer.xr.enabled = false;
+      reticle.matrixAutoUpdate = true;
+      reticle.visible = false;
+      xrOverlay.classList.remove('active');
+      renderer.setAnimationLoop(null);
+      previewMode = true;
+      placePreviewAnchor();
+      document.getElementById('preview-banner').style.display = '';
+      refreshEntryCards(window.__xrSupported === true);
+      startPreviewCamera();
+      requestAnimationFrame(animatePreview);
+    });
+
+    renderer.setAnimationLoop((time, frame) => {
+      if (!frame || !xrSession) return;
+      const viewerPose = frame.getViewerPose(xrRefSpace);
+      if (!viewerPose) return;
+      xrViewerMatrix.fromArray(viewerPose.transform.matrix);
+      if (!xrScanStart) xrScanStart = time;
+
+      if (!xrPlaced) {
+        let hasHitNow = false;
+        if (xrHitSource) {
+          const results = frame.getHitTestResults(xrHitSource);
+          const pose = results.length ? results[0].getPose(xrRefSpace) : null;
+          if (pose) {
+            hasHitNow = true;
+            reticle.visible = true;
+            reticle.matrix.fromArray(pose.transform.matrix);
+            if (!xrLastHitPos) xrLastHitPos = new THREE.Vector3();
+            xrLastHitPos.setFromMatrixPosition(reticle.matrix);
+            xrLastHitTime = time;
+            if (xrFirstHitSeenTime === null) xrFirstHitSeenTime = time;
+          }
+        }
+        if (!hasHitNow) {
+          reticle.visible = false;
+          xrFirstHitSeenTime = null;
+        }
+
+        // Place on a real detected plane quickly, or fallback to SLAM viewer-pose point within 2s
+        const stableHit = xrFirstHitSeenTime !== null && time - xrFirstHitSeenTime >= 350;
+        const timedOut = time - xrScanStart >= 2000;
+        if (stableHit && xrLastHitPos) {
+          placeInXr(xrLastHitPos.clone());
+        } else if (timedOut) {
+          if (xrLastHitPos && time - xrLastHitTime < 800) {
+            placeInXr(xrLastHitPos.clone());
+          } else {
+            placeInXr(computeXrDefaultPoint(xrViewerMatrix));
+          }
+        }
+      } else {
+        anchor.visible = true;
+        const xrCam = renderer.xr.getCamera();
+        xrCam.getWorldPosition(xrCameraPos);
+        const desiredYaw = Math.atan2(
+          xrCameraPos.x - anchor.position.x,
+          xrCameraPos.z - anchor.position.z
+        );
+        let dy = desiredYaw - currentXrYaw;
+        while (dy > Math.PI) dy -= Math.PI * 2;
+        while (dy < -Math.PI) dy += Math.PI * 2;
+        currentXrYaw += dy * 0.12;
+        figurePivot.rotation.y = currentXrYaw;
       }
-      lastPinchDist = dist;
-    }
-  });
 
-  const onUp = (e) => {
-    const wasTap = pointers.size === 1 && !dragged;
-    pointers.delete(e.pointerId);
-    if (wasTap) {
-      if (mode === 'free' || (mode === 'card' && hasLock)) {
-        if (danceVideo.muted) unmuteFromGesture(true);
-      } else if (!cameraStream) {
-        startCardTracking();
-      }
-    }
-    if (pointers.size === 1) {
-      lastSingleX = Array.from(pointers.values())[0].x;
-      lastPinchDist = null;
-    } else if (pointers.size === 0) {
-      lastSingleX = null;
-      lastPinchDist = null;
-      downPos = null;
-    }
-  };
-  el.addEventListener('pointerup', onUp);
-  el.addEventListener('pointercancel', onUp);
-
-  btnAudio.addEventListener('click', (e) => {
-    e.stopPropagation();
-    toggleAudio();
-  });
-
-  btnPose.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (mode === 'free') exitFreePreview();
-    poseMode = poseMode === 'flat' ? 'vertical' : 'flat';
-    applyPoseMode();
-    showHint(poseMode === 'flat' ? '平放模式：卡片平放桌面，人物立于卡片中心' : '竖放模式：卡片竖直展示，人物立于卡片下沿', 2400);
-  });
-
-  const openCardModal = (e) => {
-    e?.stopPropagation();
-    cardModal.classList.remove('hidden');
-  };
-  btnCard.addEventListener('click', openCardModal);
-  btnViewCard.addEventListener('click', openCardModal);
-  trackThumb.addEventListener('click', openCardModal);
-  btnCloseCard.addEventListener('click', (e) => {
-    e.stopPropagation();
-    cardModal.classList.add('hidden');
-  });
-  cardModal.addEventListener('click', (e) => {
-    if (e.target === cardModal) cardModal.classList.add('hidden');
-  });
-
-  btnFreeHud.addEventListener('click', (e) => {
-    e.stopPropagation();
-    enterFreePreview();
-  });
-  previewBanner.addEventListener('click', () => exitFreePreview());
-  btnStartCam.addEventListener('click', async (e) => {
-    e.stopPropagation();
-    startCta.classList.add('hidden');
-    if (!videoLoaded) await loadDanceVideo();
-    ensureVideoPlaying();
-    startCardTracking();
-  });
+      renderer.render(scene, camera);
+    });
+  } catch (err) {
+    btnStartXr.disabled = false;
+    xrSession = null;
+    renderer.setAnimationLoop(null);
+    renderer.xr.enabled = false;
+    xrOverlay.classList.remove('active');
+    previewMode = true;
+    placePreviewAnchor();
+    document.getElementById('preview-banner').style.display = '';
+    refreshEntryCards(window.__xrSupported === true);
+    startPreviewCamera();
+    requestAnimationFrame(animatePreview);
+    showHint('未能开启 WebXR 空间会话：' + (err?.message || '设备不支持或被拒绝'), 3600);
+  }
 }
 
 // ============================================================================
-// 6. Render Loop & Lifecycle
+// 6. Entry Guidance, Mini Program QR Modal, Preview Loop
 // ============================================================================
-const clock = new THREE.Clock();
-let lastRadarMs = 0;
+function isWeChatUA() {
+  return /MicroMessenger/i.test(navigator.userAgent || '');
+}
+function isAndroidUA() {
+  return /Android/i.test(navigator.userAgent || '');
+}
 
-function animate() {
-  requestAnimationFrame(animate);
-  const dt = Math.min(clock.getDelta(), 0.05);
-  const elapsed = clock.elapsedTime;
+function buildChromeIntentUrl() {
+  const u = new URL(window.location.href);
+  return `intent://${u.host}${u.pathname}${u.search}#Intent;scheme=${u.protocol.replace(':', '')};package=com.android.chrome;end`;
+}
 
-  if (mode === 'card' && hasLock) {
-    if (popProgress < 1) popProgress = Math.min(1, popProgress + dt * 3.2);
-  }
-  const easeOut = 1 - Math.pow(1 - popProgress, 3);
-
-  const smooth = 1 - Math.exp(-dt * 14);
-  currentScale += (userScale - currentScale) * smooth;
-  scaleGroup.scale.setScalar(Math.max(0.01, currentScale * (mode === 'card' ? easeOut : 1)));
-
-  currentYawOffset += (targetYawOffset - currentYawOffset) * smooth;
-
-  // Keep base pinned to card center; smoothly turn flat video around vertical axis toward viewer
-  // so user never sees a mirrored back-face or paper-thin edge while walking around the card.
-  if (anchor.visible && mode === 'card' && hasLock) {
-    anchor.updateMatrixWorld(true);
-    viewerLocalTmp.set(0, 0, 0);
-    poseGroup.worldToLocal(viewerLocalTmp);
-    const desiredYaw = Math.atan2(viewerLocalTmp.x, viewerLocalTmp.z);
-    let deltaYaw = desiredYaw - autoYaw;
-    while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
-    while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
-    autoYaw += deltaYaw * (1 - Math.exp(-dt * 10));
-    yawGroup.rotation.y = autoYaw + currentYawOffset;
+function refreshEntryCards(xrSupported) {
+  window.__xrSupported = xrSupported;
+  if (xrSupported) {
+    xrCta.classList.remove('hidden');
+    guideCard.classList.add('hidden');
+    guideTitle.textContent = '支持真 6DoF 空间定位';
   } else {
-    yawGroup.rotation.y = currentYawOffset;
-  }
-
-  if (anchor.visible) {
-    stageRingMat.opacity = 0.3 + 0.12 * Math.sin(elapsed * 3.2);
-    if (rippleProgress < 1) {
-      rippleProgress = Math.min(1, rippleProgress + dt * 2.0);
-      rippleRing.scale.setScalar(1 + rippleProgress * 1.3);
-      rippleMat.opacity = (1 - rippleProgress) * 0.7;
+    xrCta.classList.add('hidden');
+    guideCard.classList.remove('hidden');
+    if (isWeChatUA()) {
+      guideTitle.textContent = '微信内置网页无法做无标记空间固定';
+      guideDesc.textContent = '当前只是全息预览。想直接对着地面/桌面固定人物（无需卡片），可进入微信原生 AR 小程序；安卓也可复制链接到 Chrome 开启 WebXR AR。';
+    } else if (isAndroidUA()) {
+      guideTitle.textContent = '当前浏览器不支持 WebXR AR';
+      guideDesc.textContent = '安卓可点下方「在 Chrome 中打开」使用 ARCore 真空间定位；也可使用微信原生 AR 小程序。';
+    } else if (/iPhone|iPad|iPod/i.test(navigator.userAgent || '')) {
+      guideTitle.textContent = 'iPhone 网页端不支持无标记视频 AR';
+      guideDesc.textContent = 'iOS Safari 未开放 WebXR AR。当前为预览画面；微信内做无卡片全息空间固定请使用下方原生小程序入口。';
     } else {
-      rippleMat.opacity = 0;
+      guideTitle.textContent = '当前浏览器不支持网页空间定位（WebXR AR）';
+      guideDesc.textContent = '当前画面仅为全息预览，未做空间固定。请用手机微信扫小程序码体验原生空间 AR，或在安卓 Chrome 中使用 WebXR AR。';
     }
-  }
 
-  renderer.render(scene, camera);
-
-  const now = performance.now();
-  if (now - lastRadarMs > 120) {
-    lastRadarMs = now;
-    window.__WEI_AR_STATE__ = {
-      mode,
-      poseMode,
-      hasLock,
-      targetIndex: activeTargetIndex,
-      engineActive: isEngineActive,
-      anchorVisible: anchor.visible,
-      fov: camera.fov,
-      videoReadyState: danceVideo.readyState,
-      videoPaused: danceVideo.paused,
-      anchorPos: anchor.visible ? [anchor.matrix.elements[12], anchor.matrix.elements[13], anchor.matrix.elements[14]] : null,
-    };
+    if (isAndroidUA()) {
+      btnChrome.style.display = '';
+      btnChrome.href = buildChromeIntentUrl();
+    } else {
+      btnChrome.style.display = 'none';
+    }
   }
 }
 
-window.addEventListener('resize', resize);
-window.addEventListener('orientationchange', () => setTimeout(resize, 200));
+function probeMiniProgramQr() {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(true);
+    img.onerror = () => resolve(false);
+    img.src = './wei-mini-qrcode.png';
+  });
+}
+
+const clock = new THREE.Clock();
+function animatePreview() {
+  if (xrSession) return;
+  requestAnimationFrame(animatePreview);
+  const elapsed = clock.getElapsedTime();
+  anchor.visible = true;
+  floorRing.material.opacity = 0.3 + 0.12 * Math.sin(elapsed * 3.0);
+  renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     danceVideo.pause();
   } else {
-    if (camEl.paused && camEl.srcObject) camEl.play().catch(() => {});
     ensureVideoPlaying();
   }
 });
+
 window.addEventListener('pagehide', () => {
-  if (controller) {
-    try { controller.stopProcessVideo(); } catch {}
-  }
-  if (cameraStream) cameraStream.getTracks().forEach((t) => t.stop());
+  stopPreviewCamera();
   danceVideo.pause();
 });
 
-window.__WEI_AR_DEBUG__ = { camera, anchor, poseGroup, scaleGroup, renderer };
+btnAudio.addEventListener('click', toggleAudio);
+btnXrAudio.addEventListener('click', toggleAudio);
+btnStartXr.addEventListener('click', startWebXr);
+btnXrExit.addEventListener('click', () => xrSession?.end());
+btnXrRescan.addEventListener('click', resetXrPlacement);
 
-bindControls();
-updateAudioButton();
-applyPoseMode();
-resize();
-loadDanceVideo();
-startCardTracking();
-animate();
+btnMini.addEventListener('click', async () => {
+  miniModal.classList.remove('hidden');
+  const exists = await probeMiniProgramQr();
+  miniQrImg.style.display = exists ? 'block' : 'none';
+  miniQrMissing.style.display = exists ? 'none' : 'block';
+  if (exists && !miniQrImg.src.endsWith('wei-mini-qrcode.png')) {
+    miniQrImg.src = './wei-mini-qrcode.png';
+  }
+});
+miniQrImg.src = './wei-mini-qrcode.png';
+miniQrImg.style.display = 'none';
+miniQrMissing.style.display = 'block';
+miniQrImg.addEventListener('load', () => {
+  miniQrImg.style.display = 'block';
+  miniQrMissing.style.display = 'none';
+});
+miniQrImg.addEventListener('error', () => {
+  miniQrImg.style.display = 'none';
+  miniQrMissing.style.display = 'block';
+});
+
+btnCloseMini.addEventListener('click', () => miniModal.classList.add('hidden'));
+miniModal.addEventListener('click', (e) => {
+  if (e.target === miniModal) miniModal.classList.add('hidden');
+});
+
+btnCopyLink.addEventListener('click', async () => {
+  const url = window.location.href;
+  try {
+    await navigator.clipboard.writeText(url);
+    showHint('链接已复制，请用系统浏览器（安卓 Chrome）打开', 3200);
+  } catch {
+    showHint('请点右上角「···」选择用浏览器打开', 3200);
+  }
+});
+
+// Preview gestures: pinch to resize hologram
+(() => {
+  const pointers = new Map();
+  let lastPinch = null;
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      const [a, b] = Array.from(pointers.values());
+      lastPinch = Math.hypot(a.x - b.x, a.y - b.y);
+    }
+  });
+  renderer.domElement.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2 && lastPinch && previewMode) {
+      const [a, b] = Array.from(pointers.values());
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      previewScale = THREE.MathUtils.clamp(previewScale * (d / lastPinch), 0.5, 2.2);
+      anchor.scale.setScalar(previewScale);
+      lastPinch = d;
+    }
+  });
+  const up = (e) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) lastPinch = null;
+  };
+  renderer.domElement.addEventListener('pointerup', up);
+  renderer.domElement.addEventListener('pointercancel', up);
+})();
+
+(async function bootstrap() {
+  updateAudioLabels();
+  loadDanceVideo();
+  placePreviewAnchor();
+  requestAnimationFrame(animatePreview);
+  const xrOk = await detectWebXr();
+  refreshEntryCards(xrOk);
+  if (!xrOk) startPreviewCamera();
+})();

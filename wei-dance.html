@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#070910" />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <title>魏总全息热舞 AR · 卡片实景追踪</title>
+  <title>魏总全息热舞 AR</title>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -17,171 +17,182 @@
       user-select: none; -webkit-user-select: none; touch-action: none;
     }
     #stage {
-      position: relative; width: 100%; height: 100vh; height: 100dvh;
-      overflow: hidden; background: radial-gradient(circle at 50% 38%, #162536, #070910 78%);
+      position: relative; width: 100%; height: 100vh; height: 100dvh; overflow: hidden;
+      background: radial-gradient(circle at 50% 35%, #18283d 0%, #070910 76%);
     }
     #cam {
-      position: absolute; left: 0; top: 0; width: 100%; height: 100%;
-      object-fit: fill; z-index: 1; opacity: 0; transition: opacity 0.25s ease; pointer-events: none;
+      position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+      z-index: 1; opacity: 0; transition: opacity 0.25s ease; pointer-events: none;
     }
     #cam.live { opacity: 1; }
     #gl { position: absolute; inset: 0; z-index: 3; touch-action: none; }
+    #fallback-floor {
+      position: absolute; inset: 0; z-index: 2; pointer-events: none;
+      background:
+        linear-gradient(rgba(56,232,255,0.06) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(56,232,255,0.06) 1px, transparent 1px);
+      background-size: 48px 48px;
+      mask-image: radial-gradient(circle at 50% 60%, #000 10%, transparent 75%);
+      -webkit-mask-image: radial-gradient(circle at 50% 60%, #000 10%, transparent 75%);
+    }
 
     #spinner {
-      position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; margin: -20px 0 0 -20px;
-      z-index: 12; border-radius: 50%; border: 3px solid rgba(255,255,255,0.2); border-top-color: #38e8ff;
+      position: absolute; left: 50%; top: 42%; width: 38px; height: 38px; margin: -19px 0 0 -19px;
+      z-index: 10; border-radius: 50%; border: 3px solid rgba(255,255,255,0.2); border-top-color: #38e8ff;
       animation: spin 0.85s linear infinite; pointer-events: none; transition: opacity 0.25s ease;
     }
     #spinner.hide { opacity: 0; }
     @keyframes spin { to { transform: rotate(360deg); } }
 
-    #top-bar {
-      position: fixed; top: calc(14px + env(safe-area-inset-top)); right: 12px; left: 12px;
-      z-index: 20; display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap;
-      pointer-events: none;
+    #preview-banner {
+      position: fixed; top: calc(14px + env(safe-area-inset-top)); left: 14px; z-index: 14;
+      display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+      background: rgba(12, 18, 34, 0.78); border: 1px solid rgba(255, 209, 102, 0.45);
+      color: #fde68a; font-size: 12px; font-weight: 600; pointer-events: none;
     }
-    #top-bar > * { pointer-events: auto; }
+
+    #top-bar {
+      position: fixed; top: calc(14px + env(safe-area-inset-top)); right: 14px; z-index: 15;
+      display: flex; gap: 8px;
+    }
     .mini-btn {
       appearance: none; border: 1px solid rgba(255,255,255,0.22); border-radius: 999px;
-      padding: 7px 11px; background: rgba(10,14,24,0.68); color: #f8fafc;
+      padding: 7px 12px; background: rgba(10,14,24,0.68); color: #f8fafc;
       font-size: 12.5px; font-weight: 600; cursor: pointer;
       backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
     }
-    .mini-btn:active { transform: scale(0.95); }
-    .mini-btn.accent { border-color: rgba(56,232,255,0.55); background: rgba(14,34,48,0.76); color: #bae6fd; }
-    .mini-btn.active-mode { border-color: rgba(52,211,153,0.6); color: #a7f3d0; }
+    .mini-btn.accent { border-color: rgba(56,232,255,0.55); background: rgba(14,34,48,0.78); color: #bae6fd; }
 
-    #lock-badge {
-      position: fixed; top: calc(56px + env(safe-area-inset-top)); left: 14px; z-index: 16;
-      display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
-      border-radius: 999px; background: rgba(6,30,24,0.72); border: 1px solid rgba(52,211,153,0.5);
-      color: #a7f3d0; font-size: 11.5px; font-weight: 600; pointer-events: none;
-      opacity: 0; transition: opacity 0.2s ease;
-    }
-    #lock-badge.show { opacity: 1; }
-    #lock-badge .dot { width: 7px; height: 7px; border-radius: 50%; background: #34d399; box-shadow: 0 0 8px #34d399; }
-
-    /* Bottom guidance panel: compact, leaves center of camera view clear for aiming at card */
-    #track-hud {
+    /* Bottom mode / entry card */
+    .bottom-card {
       position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom));
-      transform: translateX(-50%); z-index: 18; width: min(352px, calc(100vw - 24px));
-      display: flex; gap: 12px; align-items: center; padding: 11px 12px;
-      border-radius: 18px; background: rgba(8,13,24,0.84); border: 1px solid rgba(56,232,255,0.36);
+      transform: translateX(-50%); z-index: 16; width: min(360px, calc(100vw - 24px));
+      padding: 15px 16px; border-radius: 20px;
+      background: rgba(8, 13, 24, 0.86); border: 1px solid rgba(56,232,255,0.36);
       backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-      box-shadow: 0 10px 30px rgba(0,0,0,0.4); transition: opacity 0.22s ease, transform 0.22s ease;
+      box-shadow: 0 14px 40px rgba(0,0,0,0.45); text-align: center;
+      transition: opacity 0.22s ease;
     }
-    #track-hud.hidden { opacity: 0; pointer-events: none; transform: translate(-50%, 14px); }
-    #track-hud.hidden * { pointer-events: none !important; }
-    #track-thumb {
-      width: 62px; height: 82px; object-fit: contain; border-radius: 8px; flex-shrink: 0;
-      border: 1px solid rgba(255,255,255,0.2); background: #0b1222; cursor: pointer;
-    }
-    .track-info { flex: 1; min-width: 0; }
-    #track-title { font-size: 13.5px; font-weight: 700; color: #f8fafc; margin-bottom: 4px; line-height: 1.35; }
-    #track-sub { font-size: 11.5px; color: rgba(226,232,240,0.82); line-height: 1.4; margin-bottom: 8px; }
-    .track-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-    .small-btn {
-      appearance: none; border: 1px solid rgba(56,232,255,0.45); border-radius: 8px;
-      padding: 5px 9px; background: rgba(14,34,48,0.85); color: #bae6fd;
-      font-size: 11.5px; font-weight: 600; cursor: pointer;
-    }
-    .small-btn.secondary { border-color: rgba(255,255,255,0.2); background: rgba(255,255,255,0.07); color: #e2e8f0; }
-
-    /* Prominent first-gesture start CTA (when WeChat/iOS blocks gestureless camera start) */
-    #start-cta {
-      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 30;
-      width: min(310px, calc(100vw - 40px)); padding: 20px 22px; border-radius: 22px;
-      background: rgba(8,14,28,0.92); border: 1px solid rgba(56,232,255,0.5);
-      backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-      text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,0.6);
-    }
-    #start-cta.hidden { display: none; }
-    #start-cta h2 { margin: 0 0 8px; font-size: 18px; }
-    #start-cta p { margin: 0 0 16px; font-size: 13px; color: rgba(226,232,240,0.85); line-height: 1.5; }
-    .primary-btn {
-      appearance: none; border: none; border-radius: 999px; width: 100%; padding: 12px 18px;
-      font-size: 15px; font-weight: 700; color: #06131c; cursor: pointer;
+    .bottom-card.hidden { display: none; }
+    .card-title { font-size: 15px; font-weight: 700; color: #f8fafc; margin-bottom: 7px; }
+    .card-desc { font-size: 12.5px; color: rgba(226,232,240,0.85); line-height: 1.5; margin-bottom: 12px; }
+    .btn-row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+    .cta-btn {
+      appearance: none; border: none; border-radius: 999px; padding: 11px 18px;
+      font-size: 14px; font-weight: 700; cursor: pointer; color: #06131c;
       background: linear-gradient(135deg, #38e8ff, #34d399);
     }
+    .cta-btn.wide { width: 100%; padding: 12px 18px; font-size: 15px; }
+    .sub-btn {
+      appearance: none; border: 1px solid rgba(56,232,255,0.42); border-radius: 999px;
+      padding: 8px 13px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+      background: rgba(14,34,48,0.82); color: #bae6fd; text-decoration: none; display: inline-flex; align-items: center;
+    }
+    .sub-btn.plain { border-color: rgba(255,255,255,0.2); background: rgba(255,255,255,0.08); color: #e2e8f0; }
 
     #hint {
-      position: fixed; left: 50%; top: calc(98px + env(safe-area-inset-top));
-      transform: translateX(-50%); z-index: 24; padding: 8px 15px; border-radius: 999px;
-      background: rgba(8,12,22,0.82); border: 1px solid rgba(255,255,255,0.2);
-      color: rgba(255,255,255,0.95); font-size: 12.5px; font-weight: 600; white-space: nowrap;
-      max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis;
+      position: fixed; left: 50%; top: calc(62px + env(safe-area-inset-top)); transform: translateX(-50%);
+      z-index: 26; padding: 8px 15px; border-radius: 999px; background: rgba(8,12,22,0.85);
+      border: 1px solid rgba(255,255,255,0.2); font-size: 12.5px; font-weight: 600;
+      white-space: nowrap; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis;
       pointer-events: none; opacity: 0; transition: opacity 0.2s ease;
     }
     #hint.show { opacity: 1; }
 
-    #preview-banner {
-      position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom));
-      transform: translateX(-50%); z-index: 22; padding: 9px 14px; border-radius: 999px;
-      background: rgba(12,18,34,0.88); border: 1px solid rgba(255,209,102,0.5); color: #fde68a;
-      font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; display: none;
-    }
-    #preview-banner.show { display: block; }
-
-    /* Modal showing full tracking card for another screen / saving / printing */
-    #card-modal {
-      position: fixed; inset: 0; z-index: 40; background: rgba(3,6,14,0.92);
-      display: flex; flex-direction: column; align-items: center; justify-content: center;
-      padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+    /* Modal for native mini program QR entry */
+    #mini-modal {
+      position: fixed; inset: 0; z-index: 50; background: rgba(3,6,14,0.92);
+      display: flex; align-items: center; justify-content: center; padding: 24px;
       backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
     }
-    #card-modal.hidden { display: none; }
-    #card-modal-img {
-      max-height: 72vh; max-width: 100%; border-radius: 14px; object-fit: contain;
-      box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+    #mini-modal.hidden { display: none; }
+    .modal-box {
+      width: 100%; max-width: 340px; padding: 22px 20px; border-radius: 24px;
+      background: #0f172a; border: 1px solid rgba(56,232,255,0.4); text-align: center;
     }
-    .modal-actions { display: flex; gap: 10px; margin-top: 16px; }
-    .modal-tip { margin-top: 10px; font-size: 12px; color: #94a3b8; text-align: center; }
-    .hidden { display: none; }
+    .modal-title { font-size: 17px; font-weight: 700; margin-bottom: 10px; }
+    .modal-text { font-size: 13px; color: #cbd5e1; line-height: 1.6; margin-bottom: 14px; }
+    #mini-qr-img {
+      width: 230px; height: 230px; object-fit: contain; margin: 0 auto 12px; display: block;
+      background: #fff; border-radius: 14px; padding: 6px;
+      user-select: auto; -webkit-user-select: auto; -webkit-touch-callout: default; touch-action: manipulation;
+    }
+    #mini-qr-missing {
+      padding: 14px; border-radius: 12px; background: rgba(255,255,255,0.05);
+      font-size: 12.5px; color: #fde68a; line-height: 1.6; margin-bottom: 14px; text-align: left;
+    }
+
+    /* WebXR 6DoF DOM overlay */
+    #xr-overlay {
+      position: fixed; inset: 0; z-index: 60; display: none; pointer-events: none;
+    }
+    #xr-overlay.active { display: block; }
+    #xr-top {
+      position: fixed; top: calc(14px + env(safe-area-inset-top)); left: 14px; right: 14px;
+      display: flex; justify-content: space-between; pointer-events: auto;
+    }
+    #xr-top .group { display: flex; gap: 8px; }
+    #xr-status {
+      position: fixed; left: 50%; bottom: calc(28px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+      padding: 10px 18px; border-radius: 999px; background: rgba(8,12,22,0.82);
+      border: 1px solid rgba(56,232,255,0.45); color: #f8fafc; font-size: 13px; font-weight: 600; white-space: nowrap;
+    }
   </style>
 </head>
 <body>
   <div id="stage">
     <video id="cam" autoplay muted playsinline webkit-playsinline></video>
+    <div id="fallback-floor"></div>
     <div id="gl"></div>
     <div id="spinner"></div>
 
+    <div id="preview-banner">预览模式 · 当前画面未做空间固定</div>
     <div id="top-bar">
       <button id="btn-audio" class="mini-btn accent" type="button">🔇 开声</button>
-      <button id="btn-pose" class="mini-btn" type="button">平放模式</button>
-      <button id="btn-card" class="mini-btn" type="button">追踪卡</button>
     </div>
 
-    <div id="lock-badge"><span class="dot"></span><span id="lock-text">已固定在追踪卡</span></div>
+    <div id="xr-cta" class="bottom-card hidden">
+      <div class="card-title">支持真 6DoF 空间定位（ARCore WebXR）</div>
+      <div class="card-desc">无需卡片：系统 SLAM 识别真实地面/桌面，把全息人物固定在实景三维坐标中，可走近绕行。</div>
+      <button id="btn-start-xr" class="cta-btn wide" type="button">开启实景 AR（空间固定）</button>
+    </div>
 
-    <div id="track-hud">
-      <img id="track-thumb" src="./ar-card-wei-dance.png" alt="魏总 AR 追踪卡缩略图" />
-      <div class="track-info">
-        <div id="track-title">正在启动相机追踪…</div>
-        <div id="track-sub">镜头对准你扫码的这张卡片，人物即固定在卡片实景上</div>
-        <div class="track-actions">
-          <button id="btn-view-card" class="small-btn" type="button">查看/保存追踪卡</button>
-          <button id="btn-free-hud" class="small-btn secondary" type="button">无卡预览</button>
-        </div>
+    <div id="guide-card" class="bottom-card">
+      <div class="card-title" id="guide-title">当前环境暂不支持网页空间定位</div>
+      <div class="card-desc" id="guide-desc">微信内置浏览器和 iPhone Safari 尚未开放网页无标记 SLAM。当前为全息预览；要真实固定在地面/桌面请使用下方入口。</div>
+      <div class="btn-row">
+        <button id="btn-mini" class="sub-btn" type="button">微信原生 AR 入口</button>
+        <a id="btn-chrome" class="sub-btn" href="#" style="display:none;">在 Chrome 中打开</a>
+        <button id="btn-copy-link" class="sub-btn plain" type="button">复制链接</button>
       </div>
     </div>
 
-    <div id="start-cta" class="hidden">
-      <h2>开启实景全息 AR</h2>
-      <p>微信需要一次点击授权相机。<br/>开启后请将镜头对准你扫码的那张卡片。</p>
-      <button id="btn-start-cam" class="primary-btn" type="button">开启相机并锁定卡片</button>
-    </div>
-
     <div id="hint"></div>
-    <div id="preview-banner">自由预览模式（非实景固定） · 点击返回卡片追踪</div>
   </div>
 
-  <div id="card-modal" class="hidden">
-    <img id="card-modal-img" src="./ar-card-wei-dance.png" alt="魏总全息追踪卡" />
-    <div class="modal-actions">
-      <a id="btn-download-card" class="small-btn" href="./ar-card-wei-dance.png" download="wei-ar-card.png" style="text-decoration:none;display:inline-flex;align-items:center;">保存高清追踪卡</a>
-      <button id="btn-close-card" class="small-btn secondary" type="button">关闭</button>
+  <div id="mini-modal" class="hidden">
+    <div class="modal-box">
+      <div class="modal-title">微信内真正的实景 AR（原生小程序）</div>
+      <div class="modal-text">微信原生 VisionKit 空间 SLAM 能把全息视频真实固定在地面/桌面，无需任何实体卡片。请扫描下方<b>小程序码</b>进入：</div>
+      <img id="mini-qr-img" alt="微信小程序码（可长按识别）" />
+      <div id="mini-qr-missing" style="display:none;">
+        尚未放置小程序码图片。项目已在仓库 <b>wechat-miniprogram/</b> 中提供完整原生 AR 小程序工程：用微信开发者工具导入并点击「预览」生成小程序码后，保存为 <b>public/wei-mini-qrcode.png</b> 并部署，这里就会自动显示，供微信长按识别进入。
+      </div>
+      <div class="btn-row">
+        <button id="btn-close-mini" class="sub-btn plain" type="button">关闭</button>
+      </div>
     </div>
-    <div class="modal-tip">可打印本图（平放桌面），或显示在电脑/另一台手机屏幕上（点「平放模式」切换为竖放）</div>
+  </div>
+
+  <div id="xr-overlay">
+    <div id="xr-top">
+      <button id="btn-xr-exit" class="mini-btn" type="button">退出 AR</button>
+      <div class="group">
+        <button id="btn-xr-audio" class="mini-btn accent" type="button">🔇 开声</button>
+        <button id="btn-xr-rescan" class="mini-btn" type="button">换位置</button>
+      </div>
+    </div>
+    <div id="xr-status">移动手机扫描真实地面或桌面…</div>
   </div>
 
   <script type="module" src="/src/wei-dance.js"></script>

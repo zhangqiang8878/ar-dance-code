@@ -1,0 +1,48 @@
+<view class="ar-page">
+  <wei-ar
+    id="mainFrame"
+    disable-scroll
+    width="{{renderWidth}}"
+    height="{{renderHeight}}"
+    style="position:fixed;left:0;top:0;width:{{width}}px;height:{{height}}px;display:block;z-index:1;"
+    bind:arstatus="handleArStatus"
+  />
+
+  <!-- Transparent tap-to-place layer (below HUD buttons) -->
+  <view wx:if="{{!errorMsg}}" class="touch-layer" style="z-index:2;" bindtap="onSceneTap"></view>
+
+  <!-- Top-left status pill positioned below WeChat capsule -->
+  <view class="status-pill {{placed ? 'locked' : ''}}" style="top:{{statusTop}}px;left:16px;z-index:10;" catchtap="noop">
+    <text class="dot {{placed ? 'green' : 'cyan'}}"></text>
+    <text>{{statusText}}</text>
+  </view>
+
+  <!-- Scan progress / guidance card -->
+  <view wx:if="{{!placed && !errorMsg}}" class="scan-card" style="z-index:10;" catchtap="noop">
+    <view class="scan-title">{{scanTitle}}</view>
+    <view class="scan-track"><view class="scan-fill" style="width:{{progressPct}}%"></view></view>
+    <view class="scan-sub">{{scanSub}}</view>
+  </view>
+
+  <view wx:if="{{placed && hintMsg}}" class="hint-pill" style="z-index:12;" catchtap="noop">{{hintMsg}}</view>
+
+  <!-- Bottom controls -->
+  <view class="bottom-bar" style="bottom:{{bottomSafe}}px;z-index:10;" catchtap="noop">
+    <button class="ctrl-btn {{soundOn ? 'accent' : ''}}" catchtap="onToggleSound">{{soundOn ? '静音' : '开声'}}</button>
+    <button class="ctrl-btn" catchtap="onRescan">重扫</button>
+    <button class="ctrl-btn" catchtap="onZoomIn">放大</button>
+    <button class="ctrl-btn" catchtap="onZoomOut">缩小</button>
+    <button class="ctrl-btn plain" catchtap="onExit">退出</button>
+  </view>
+
+  <!-- AR error overlay -->
+  <view wx:if="{{errorMsg}}" class="err-mask" style="z-index:40;" catchtap="noop">
+    <view class="err-box">
+      <view class="err-title">实景 AR 未能启动</view>
+      <view class="err-msg">{{errorMsg}}</view>
+      <button class="err-btn primary" bindtap="onRetryAr">重新进入</button>
+      <button class="err-btn" bindtap="onOpenSetting">检查摄像头权限</button>
+      <button class="err-btn plain" bindtap="onExit">返回</button>
+    </view>
+  </view>
+</view>

@@ -1,0 +1,33 @@
+{
+  "pages": [
+    "pages/index/index"
+  ],
+  "subPackages": [
+    {
+      "root": "packageAr",
+      "name": "packageAr",
+      "pages": [
+        "pages/ar/ar"
+      ]
+    }
+  ],
+  "preloadRule": {
+    "pages/index/index": {
+      "network": "all",
+      "packages": ["packageAr"]
+    }
+  },
+  "window": {
+    "navigationBarBackgroundColor": "#070910",
+    "navigationBarTextStyle": "white",
+    "navigationBarTitleText": "魏总全息实景 AR",
+    "backgroundColor": "#070910"
+  },
+  "permission": {
+    "scope.camera": {
+      "desc": "需要使用摄像头识别真实地面或桌面，将全息舞蹈固定在实景中"
+    }
+  },
+  "lazyCodeLoading": "requiredComponents",
+  "sitemapLocation": "sitemap.json"
+}

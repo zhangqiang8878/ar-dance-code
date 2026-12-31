@@ -1,9 +1,9 @@
 /**
- * Shared video & WeChat direct-autoplay helpers for the New Year 3D Hologram AR H5 page.
- * Starts playing inline muted immediately without any modal startup dialog.
+ * Shared video & WeChat direct-autoplay helpers for the New Year 3D AR H5 page.
+ * Tuned for ultra-smooth WeChat iOS WKWebView & Android X5 hardware decoding.
  */
 
-export const VIDEO_URL = './videos/newyear-holo-sbs.mp4?v=2';
+export const VIDEO_URL = './videos/newyear-holo-sbs.mp4?v=3';
 export const AUDIO_URL = './audio/newyear-dance.m4a?v=2';
 
 export function getNewYearVideoElement() {
@@ -31,7 +31,7 @@ export function getNewYearVideoElement() {
   try { video.disablePictureInPicture = true; } catch {}
   try { video.removeAttribute('crossorigin'); } catch {}
   video.style.cssText =
-    'position:fixed;inset:0;width:100%;height:100%;object-fit:cover;opacity:0.001;pointer-events:none;z-index:0;background:transparent;';
+    'position:fixed;left:0;top:0;width:16px;height:16px;object-fit:cover;opacity:0.001;pointer-events:none;z-index:0;background:transparent;';
   return video;
 }
 
@@ -71,13 +71,15 @@ export async function openRearCamera(camEl) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     return { ok: false, reason: '当前浏览器不支持摄像头接口' };
   }
+  // Prefer 960x540 @ 30fps so mobile ISP & video decoder have abundant headroom alongside H.264 playback
   const constraintsList = [
     {
       audio: false,
       video: {
         facingMode: { ideal: 'environment' },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
+        width: { ideal: 960 },
+        height: { ideal: 540 },
+        frameRate: { ideal: 30, max: 30 },
       },
     },
     { audio: false, video: { facingMode: 'environment' } },

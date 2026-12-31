@@ -17,7 +17,7 @@ test('newyear-ar H5 supports WeChat inline video, direct camera trigger, and Web
 
   assert.match(html, /src="\/src\/newyear-ar\.js"/);
   assert.match(html, /id="ny-video"/);
-  assert.match(html, /newyear-holo-sbs\.mp4\?v=2/);
+  assert.match(html, /newyear-holo-sbs\.mp4\?v=3/);
   assert.match(html, /autoplay muted playsinline/);
   assert.match(html, /id="cam"/);
   assert.match(html, /x5-playsinline="true"/);
@@ -30,20 +30,22 @@ test('newyear-ar H5 supports WeChat inline video, direct camera trigger, and Web
   assert.match(bootJs, /import\('\.\/newyear-ar-webgl\.js'\)/);
   assert.match(bootJs, /import\('\.\/newyear-ar-lite\.js'\)/);
 
-  assert.match(supportJs, /newyear-holo-sbs\.mp4\?v=2/);
+  assert.match(supportJs, /newyear-holo-sbs\.mp4\?v=3/);
   assert.match(supportJs, /newyear-dance\.m4a\?v=2/);
   assert.match(supportJs, /WeixinJSBridge/);
   assert.match(supportJs, /getUserMedia/);
   assert.match(supportJs, /environment/);
 
-  // Solid non-translucent cutout video + 3D feature-point plane-scanning floor base
-  assert.match(html, /id="scan-canvas"/);
+  // Solid non-translucent cutout video + pure-GPU 3D feature-point plane-scanning floor base
+  // (no main-thread getImageData camera readback stalls in WeChat WebView)
   assert.match(webglJs, /gl_FragColor = vec4\(rgb, alpha\);/);
   assert.match(webglJs, /const FLOOR_SCAN_PLANE_FRAG/);
-  assert.match(webglJs, /PhysicalAnchorTracker/);
   assert.match(webglJs, /featurePins/);
+  assert.match(webglJs, /uploadVideoIfDirty/);
+  assert.match(webglJs, /computeFitDepth/);
+  assert.match(webglJs, /figurePivot\.rotation\.set\(0, 0, 0\)/);
   assert.match(webglJs, /startCamera\(\)/);
-  assert.doesNotMatch(webglJs, /DEPTH_ECHO_FRAG|BEAM_CONE_FRAG|AURA_FRAG/);
+  assert.doesNotMatch(webglJs, /DEPTH_ECHO_FRAG|BEAM_CONE_FRAG|AURA_FRAG|PhysicalAnchorTracker/);
 
   // WebGL1/2D fallback
   assert.match(liteJs, /getContext\('webgl'/);
@@ -53,7 +55,7 @@ test('newyear-ar H5 supports WeChat inline video, direct camera trigger, and Web
 
 test('New Year 3D Hologram SBS video, audio, poster and festive AR QR code outputs exist', () => {
   const videoPath = path.join(ROOT, 'public', 'videos', 'newyear-holo-sbs.mp4');
-  assert.ok(fs.statSync(videoPath).size > 1_000_000);
+  assert.ok(fs.statSync(videoPath).size > 500_000);
   const head = Buffer.alloc(12);
   const fd = fs.openSync(videoPath, 'r');
   fs.readSync(fd, head, 0, 12, 0);

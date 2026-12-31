@@ -282,7 +282,7 @@ function loadVideo() {
     startCamera();
   }, false);
   const curAttr = danceVideo.getAttribute('src') || '';
-  if (!curAttr.includes('newyear-holo-sbs.mp4?v=2')) {
+  if (!curAttr.includes('newyear-holo-sbs.mp4?v=3')) {
     danceVideo.src = VIDEO_URL;
     danceVideo.load();
   } else if (danceVideo.readyState >= 2) {

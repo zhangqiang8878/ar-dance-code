@@ -20,13 +20,14 @@
       position: relative; width: 100%; height: 100vh; height: 100dvh; overflow: hidden;
       background: radial-gradient(circle at 50% 36%, #2c0f1e 0%, #11060c 68%, #070309 100%);
     }
+    /* Keep video tiny inside viewport so WeChat decodes inline without compositing a full-screen 1080p layer */
     #ny-video {
-      position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover;
+      position: fixed; left: 0; top: 0; width: 16px; height: 16px; object-fit: cover;
       z-index: 0; opacity: 0.001; pointer-events: none; background: transparent;
     }
     #cam {
       position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
-      z-index: 1; opacity: 0; transition: opacity 0.3s ease; pointer-events: none;
+      z-index: 1; opacity: 0; transition: opacity 0.25s ease; pointer-events: none;
     }
     #cam.live { opacity: 1; }
     #fallback-stage {
@@ -36,17 +37,13 @@
         linear-gradient(rgba(255, 209, 102, 0.07) 1px, transparent 1px),
         linear-gradient(90deg, rgba(56, 232, 255, 0.06) 1px, transparent 1px);
       background-size: 100% 100%, 40px 40px, 40px 40px;
-      transition: opacity 0.3s ease;
+      transition: opacity 0.25s ease;
     }
     #fallback-stage.show { opacity: 1; }
-    #scan-canvas {
-      position: absolute; inset: 0; width: 100%; height: 100%;
-      z-index: 2; pointer-events: none;
-    }
     #gl { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 
     #spinner {
-      position: absolute; left: 50%; top: 46%; width: 32px; height: 32px; margin: -16px 0 0 -16px;
+      position: absolute; left: 50%; top: 46%; width: 30px; height: 30px; margin: -15px 0 0 -15px;
       z-index: 10; border-radius: 50%;
       border: 2.5px solid rgba(255, 214, 102, 0.22); border-top-color: #ffd166;
       animation: spin 0.8s linear infinite; pointer-events: none; transition: opacity 0.2s ease;
@@ -54,28 +51,27 @@
     #spinner.hide { opacity: 0; }
     @keyframes spin { to { transform: rotate(360deg); } }
 
+    /* Avoid backdrop-filter blur over live 60fps camera+WebGL to keep WeChat WebView GPU fast */
     #brand-badge {
       position: fixed; top: calc(14px + env(safe-area-inset-top)); left: 14px; z-index: 15;
       display: inline-flex; align-items: center; gap: 7px;
       padding: 7px 13px; border-radius: 999px;
-      background: rgba(34, 8, 16, 0.68);
-      border: 1px solid rgba(255, 209, 102, 0.52);
-      color: #fde68a; font-size: 12.5px; font-weight: 700; letter-spacing: 0.5px;
+      background: rgba(24, 8, 15, 0.82);
+      border: 1px solid rgba(255, 209, 102, 0.55);
+      color: #fde68a; font-size: 12.5px; font-weight: 700; letter-spacing: 0.4px;
       pointer-events: none;
-      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
     }
     #brand-badge .spark {
       width: 8px; height: 8px; border-radius: 50%;
-      background: #ffd166; box-shadow: 0 0 10px #ffd166;
+      background: #ffd166; box-shadow: 0 0 8px #ffd166;
     }
     #brand-badge.anchored {
       border-color: rgba(52, 211, 153, 0.65);
-      background: rgba(6, 32, 24, 0.74);
+      background: rgba(6, 32, 24, 0.82);
       color: #a7f3d0;
     }
     #brand-badge.anchored .spark {
-      background: #34d399; box-shadow: 0 0 10px #34d399;
+      background: #34d399; box-shadow: 0 0 8px #34d399;
     }
 
     #top-bar {
@@ -83,14 +79,13 @@
       display: flex; gap: 7px;
     }
     .mini-btn {
-      appearance: none; border: 1px solid rgba(255, 226, 154, 0.34); border-radius: 999px;
-      padding: 7px 12px; background: rgba(24, 10, 18, 0.72); color: #fff8eb;
+      appearance: none; border: 1px solid rgba(255, 226, 154, 0.36); border-radius: 999px;
+      padding: 7px 12px; background: rgba(22, 9, 16, 0.82); color: #fff8eb;
       font-size: 12.5px; font-weight: 600; cursor: pointer;
-      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
     }
     .mini-btn.accent {
-      border-color: rgba(255, 209, 102, 0.65);
-      background: linear-gradient(135deg, rgba(168, 22, 38, 0.84), rgba(114, 16, 30, 0.86));
+      border-color: rgba(255, 209, 102, 0.68);
+      background: linear-gradient(135deg, rgba(168, 22, 38, 0.92), rgba(114, 16, 30, 0.92));
       color: #fef3c7;
     }
     .mini-btn.hidden { display: none; }
@@ -98,10 +93,10 @@
     #hint {
       position: fixed; left: 50%; top: calc(58px + env(safe-area-inset-top)); transform: translateX(-50%);
       z-index: 20; padding: 8px 14px; border-radius: 999px;
-      background: rgba(24, 8, 16, 0.86); border: 1px solid rgba(255, 209, 102, 0.4);
+      background: rgba(22, 8, 15, 0.88); border: 1px solid rgba(255, 209, 102, 0.42);
       color: #fef3c7; font-size: 12px; font-weight: 600;
       white-space: nowrap; max-width: calc(100vw - 28px); overflow: hidden; text-overflow: ellipsis;
-      pointer-events: none; opacity: 0; transition: opacity 0.22s ease;
+      pointer-events: none; opacity: 0; transition: opacity 0.2s ease;
     }
     #hint.show { opacity: 1; }
 
@@ -109,11 +104,10 @@
       position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom));
       transform: translateX(-50%); z-index: 14;
       padding: 8px 15px; border-radius: 999px;
-      background: rgba(18, 8, 14, 0.62); border: 1px solid rgba(255, 209, 102, 0.32);
-      color: rgba(254, 243, 199, 0.92); font-size: 11.5px; font-weight: 500;
+      background: rgba(18, 8, 14, 0.78); border: 1px solid rgba(255, 209, 102, 0.34);
+      color: rgba(254, 243, 199, 0.94); font-size: 11.5px; font-weight: 500;
       white-space: nowrap; pointer-events: none;
-      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-      opacity: 0; transition: opacity 0.45s ease;
+      opacity: 0; transition: opacity 0.4s ease;
     }
     #gesture-tip.show { opacity: 1; }
 
@@ -125,20 +119,19 @@
     }
     #xr-status {
       position: fixed; left: 50%; bottom: calc(28px + env(safe-area-inset-bottom)); transform: translateX(-50%);
-      padding: 10px 18px; border-radius: 999px; background: rgba(24, 8, 16, 0.84);
+      padding: 10px 18px; border-radius: 999px; background: rgba(24, 8, 16, 0.88);
       border: 1px solid rgba(255, 209, 102, 0.5); color: #fef3c7; font-size: 13px; font-weight: 600; white-space: nowrap;
     }
   </style>
 </head>
 <body>
   <div id="stage">
-    <video id="ny-video" src="./videos/newyear-holo-sbs.mp4?v=2"
+    <video id="ny-video" src="./videos/newyear-holo-sbs.mp4?v=3"
       autoplay muted playsinline webkit-playsinline x5-playsinline="true"
       x5-video-player-type="h5" x5-video-player-fullscreen="false"
       disablepictureinpicture preload="auto" loop aria-hidden="true"></video>
     <video id="cam" autoplay muted playsinline webkit-playsinline x5-playsinline="true"></video>
     <div id="fallback-stage"></div>
-    <canvas id="scan-canvas"></canvas>
     <div id="gl"></div>
     <div id="spinner"></div>
 
@@ -148,11 +141,11 @@
       <button id="btn-xr" class="mini-btn hidden" type="button">空间AR</button>
       <button id="btn-cam" class="mini-btn hidden" type="button">📷 开相机</button>
       <button id="btn-audio" class="mini-btn accent" type="button">🔇 开声</button>
-      <button id="btn-reset" class="mini-btn" type="button">↻ 重扫</button>
+      <button id="btn-reset" class="mini-btn" type="button">↻ 复位</button>
     </div>
 
     <div id="hint"></div>
-    <div id="gesture-tip">轻点桌面/地面锚定 · 左右滑转视角 · 双指缩放 · 点右上角开原声</div>
+    <div id="gesture-tip">单指拖动调整位置 · 双指缩放大小 · 点右上角开原声</div>
   </div>
 
   <div id="xr-overlay">
@@ -160,7 +153,7 @@
       <button id="btn-xr-exit" class="mini-btn" type="button">退出空间AR</button>
       <button id="btn-xr-audio" class="mini-btn accent" type="button">🔇 开声</button>
     </div>
-    <div id="xr-status">3D 全息祝福已悬浮在实景空间中</div>
+    <div id="xr-status">真人新年祝福已置于实景空间</div>
   </div>
 
   <script>

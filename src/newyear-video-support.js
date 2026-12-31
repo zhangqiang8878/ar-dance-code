@@ -1,6 +1,6 @@
 /**
- * Shared video & WeChat direct-autoplay helpers for the New Year 3D AR H5 page.
- * Tuned for ultra-smooth WeChat iOS WKWebView & Android X5 hardware decoding.
+ * Shared video, WeChat playback unlock, and camera helpers for the
+ * lightweight New Year AR H5 (optimized for Android WeChat / X5 WebView).
  */
 
 export const VIDEO_URL = './videos/newyear-holo-sbs.mp4?v=3';
@@ -31,7 +31,7 @@ export function getNewYearVideoElement() {
   try { video.disablePictureInPicture = true; } catch {}
   try { video.removeAttribute('crossorigin'); } catch {}
   video.style.cssText =
-    'position:fixed;left:0;top:0;width:16px;height:16px;object-fit:cover;opacity:0.001;pointer-events:none;z-index:0;background:transparent;';
+    'position:fixed;left:0;top:0;width:4px;height:4px;object-fit:cover;opacity:0.01;pointer-events:none;z-index:0;background:transparent;';
   return video;
 }
 
@@ -67,26 +67,26 @@ export function attemptMutedPlay(video) {
   }
 }
 
+// Only two constraint tiers (avoids sequential OverconstrainedError retries on Android)
+const CAMERA_TIERS = [
+  {
+    audio: false,
+    video: {
+      facingMode: { ideal: 'environment' },
+      width: { ideal: 960 },
+      height: { ideal: 540 },
+      frameRate: { ideal: 24, max: 30 },
+    },
+  },
+  { audio: false, video: { facingMode: 'environment' } },
+];
+
 export async function openRearCamera(camEl) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     return { ok: false, reason: '当前浏览器不支持摄像头接口' };
   }
-  // Prefer 960x540 @ 30fps so mobile ISP & video decoder have abundant headroom alongside H.264 playback
-  const constraintsList = [
-    {
-      audio: false,
-      video: {
-        facingMode: { ideal: 'environment' },
-        width: { ideal: 960 },
-        height: { ideal: 540 },
-        frameRate: { ideal: 30, max: 30 },
-      },
-    },
-    { audio: false, video: { facingMode: 'environment' } },
-    { audio: false, video: true },
-  ];
   let lastErr = null;
-  for (const constraints of constraintsList) {
+  for (const constraints of CAMERA_TIERS) {
     try {
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
       camEl.srcObject = stream;
@@ -95,7 +95,10 @@ export async function openRearCamera(camEl) {
       camEl.setAttribute('playsinline', '');
       camEl.setAttribute('webkit-playsinline', '');
       camEl.setAttribute('x5-playsinline', 'true');
-      await camEl.play().catch(() => {});
+      // Do not await play(): on Android it may stay pending until the first camera
+      // frame arrives, blocking the caller's state machine.
+      const p = camEl.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
       return { ok: true, stream };
     } catch (err) {
       lastErr = err;

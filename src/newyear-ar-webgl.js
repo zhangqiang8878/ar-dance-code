@@ -14,9 +14,6 @@ const camEl = document.getElementById('cam');
 const fallbackStage = document.getElementById('fallback-stage');
 const glHost = document.getElementById('gl');
 const spinnerEl = document.getElementById('spinner');
-const posterLoader = document.getElementById('poster-loader');
-const posterStatus = document.getElementById('poster-status');
-const btnTapPlay = document.getElementById('btn-tap-play');
 const btnAudio = document.getElementById('btn-audio');
 const btnCam = document.getElementById('btn-cam');
 const btnReset = document.getElementById('btn-reset');
@@ -346,8 +343,8 @@ scene.add(anchor);
 const stagePivot = new THREE.Group();
 anchor.add(stagePivot);
 
-const initialAspect = 592 / 960;
-const texelSize = { value: new THREE.Vector2(1 / 592, 1 / 960) };
+const initialAspect = 544 / 960;
+const texelSize = { value: new THREE.Vector2(1 / 544, 1 / 960) };
 
 // Main sculpted 3D relief video hologram mesh
 const sbsMaterial = new THREE.ShaderMaterial({
@@ -743,7 +740,6 @@ function markFirstVideoFrame() {
   auraMesh.visible = true;
   shadowMesh.visible = true;
   if (spinnerEl) spinnerEl.classList.add('hide');
-  if (posterLoader) posterLoader.classList.add('hide');
   updateVideoDebug();
   if (gestureTip) {
     gestureTip.classList.add('show');
@@ -755,8 +751,13 @@ function tryPlayVideoFromGesture() {
   danceVideo.muted = true;
   danceVideo.defaultMuted = true;
   danceVideo.setAttribute('muted', '');
+  if (videoLoadFailed) {
+    videoLoadFailed = false;
+    danceVideo.src = VIDEO_URL + '&r=' + Date.now();
+    danceVideo.load();
+  }
   const p = danceVideo.play();
-  if (p && typeof p.catch === 'function') p.catch(() => refreshPosterOverlay());
+  if (p && typeof p.catch === 'function') p.catch(() => {});
   if (Date.now() - lastVideoUnlockAt > 700) {
     lastVideoUnlockAt = Date.now();
     unlockWeixinVideo(danceVideo, () => {
@@ -767,7 +768,7 @@ function tryPlayVideoFromGesture() {
     syncAudioToVideo();
     danceAudio.play().catch(() => {});
   }
-  refreshPosterOverlay();
+  updateVideoDebug();
 }
 
 async function ensureVideoPlaying() {
@@ -776,42 +777,13 @@ async function ensureVideoPlaying() {
     danceVideo.muted = true;
     danceVideo.setAttribute('muted', '');
     await attemptMutedPlay(danceVideo);
+    if (danceVideo.paused) {
+      unlockWeixinVideo(danceVideo, () => {
+        if (danceVideo.paused) attemptMutedPlay(danceVideo);
+      });
+    }
   }
-  refreshPosterOverlay();
-}
-
-function refreshPosterOverlay() {
   updateVideoDebug();
-  if (!posterLoader) return;
-  if (videoHasFrame) {
-    posterLoader.classList.add('hide');
-    return;
-  }
-  posterLoader.classList.remove('hide');
-  if (videoLoadFailed || danceVideo.error) {
-    if (spinnerEl) spinnerEl.classList.add('hide');
-    if (posterStatus) posterStatus.textContent = '视频加载失败 · 请轻点下方按钮重试';
-    if (btnTapPlay) {
-      btnTapPlay.textContent = '重新加载全息视频';
-      btnTapPlay.classList.add('show');
-    }
-    return;
-  }
-  const waitedMs = Date.now() - videoLoadStartMs;
-  if (!danceVideo.paused && danceVideo.readyState >= 2) {
-    if (posterStatus) posterStatus.textContent = '全息首帧解码中…';
-  } else if (danceVideo.readyState >= 2) {
-    if (spinnerEl) spinnerEl.classList.add('hide');
-    if (posterStatus) posterStatus.textContent = '全息祝福已就绪 · 轻点开启';
-    if (btnTapPlay) {
-      btnTapPlay.textContent = '▶ 开启 3D 全息新年祝福';
-      btnTapPlay.classList.add('show');
-    }
-  } else if (waitedMs > 4500) {
-    if (posterStatus) posterStatus.textContent = '正在缓冲高清全息视频 · 可轻点立即开启';
-  } else {
-    if (posterStatus) posterStatus.textContent = '正在开启相机与 3D 全息祝福…';
-  }
 }
 
 function toggleAudio() {
@@ -836,22 +808,26 @@ function loadDanceVideo() {
   videoLoadStartMs = Date.now();
   danceVideo.addEventListener('loadedmetadata', () => {
     syncVideoAspect();
-    refreshPosterOverlay();
+    ensureVideoPlaying();
   });
   danceVideo.addEventListener('loadeddata', () => {
     videoLoaded = true;
     videoLoadFailed = false;
     syncVideoAspect();
-    refreshPosterOverlay();
+    ensureVideoPlaying();
+  });
+  danceVideo.addEventListener('canplay', () => {
+    videoLoaded = true;
     ensureVideoPlaying();
   });
   danceVideo.addEventListener('error', () => {
     videoLoadFailed = true;
     if (spinnerEl) spinnerEl.classList.add('hide');
-    refreshPosterOverlay();
+    showHint('视频加载失败，轻点画面自动重试', 3000);
+    updateVideoDebug();
   });
   for (const evt of ['playing', 'waiting', 'stalled', 'pause']) {
-    danceVideo.addEventListener(evt, refreshPosterOverlay);
+    danceVideo.addEventListener(evt, updateVideoDebug);
   }
   danceVideo.addEventListener('timeupdate', () => {
     if (danceVideo.currentTime > 0 && danceVideo.readyState >= 2) {
@@ -872,11 +848,21 @@ function loadDanceVideo() {
     ensureVideoPlaying();
     startCamera();
   }, false);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) ensureVideoPlaying();
+  });
 
-  danceVideo.src = VIDEO_URL;
-  danceVideo.load();
-  refreshPosterOverlay();
+  // Reuse pre-started <video src="..."> from HTML if already pointing at VIDEO_URL
+  const curAttr = danceVideo.getAttribute('src') || '';
+  if (!curAttr.includes('newyear-holo-sbs.mp4?v=2')) {
+    danceVideo.src = VIDEO_URL;
+    danceVideo.load();
+  } else if (danceVideo.readyState >= 2) {
+    videoLoaded = true;
+    syncVideoAspect();
+  }
   ensureVideoPlaying();
+  unlockWeixinVideo(danceVideo, () => ensureVideoPlaying());
 }
 
 // ============================================================================
@@ -1051,7 +1037,7 @@ function bindGestures() {
   }, { passive: true, capture: true });
 
   stage.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button') || e.target.closest('#poster-loader')) return;
+    if (e.target.closest('button')) return;
     tryEnableGyroFromGesture();
     tryPlayVideoFromGesture();
     if (!cameraActive && !cameraStarting) startCamera();
@@ -1127,20 +1113,6 @@ function bindGestures() {
   if (btnReset) btnReset.addEventListener('click', (e) => { e.stopPropagation(); resetView(); });
   if (btnXr) btnXr.addEventListener('click', (e) => { e.stopPropagation(); enterWebXR(); });
   if (btnXrExit) btnXrExit.addEventListener('click', (e) => { e.stopPropagation(); xrSession && xrSession.end(); });
-
-  const onPosterTap = (e) => {
-    e.stopPropagation();
-    tryEnableGyroFromGesture();
-    if (videoLoadFailed) {
-      videoLoadFailed = false;
-      danceVideo.src = VIDEO_URL + '&r=' + Date.now();
-      danceVideo.load();
-    }
-    tryPlayVideoFromGesture();
-    if (!cameraActive) startCamera();
-  };
-  if (btnTapPlay) btnTapPlay.addEventListener('click', onPosterTap);
-  if (posterLoader) posterLoader.addEventListener('click', onPosterTap);
 }
 
 // ============================================================================
@@ -1191,14 +1163,14 @@ startCamera();
 checkWebXR();
 requestAnimationFrame(animate);
 
-// Watchdog: keep trying muted inline play in WeChat until first frame appears
+// Watchdog: rapidly retry muted inline autoplay until first frame hits GPU (zero popup!)
 const watchdog = setInterval(() => {
   if (videoHasFrame) {
     clearInterval(watchdog);
     return;
   }
-  refreshPosterOverlay();
-  if (danceVideo.readyState >= 2 && danceVideo.paused) {
+  updateVideoDebug();
+  if (danceVideo.paused) {
     ensureVideoPlaying();
   }
-}, 1200);
+}, 400);

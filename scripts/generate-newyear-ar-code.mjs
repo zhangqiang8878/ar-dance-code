@@ -169,9 +169,9 @@ async function buildPortraitMedallion(size = 132) {
   const pw = meta.width || 592;
   const ph = meta.height || 960;
   // Crop cleanly around the smiling face in newyear-poster.jpg
-  const cropSide = Math.round(pw * 0.44);
-  const cropLeft = Math.max(0, Math.round(pw * 0.51 - cropSide * 0.5));
-  const cropTop = Math.max(0, Math.round(ph * 0.14));
+  const cropSide = Math.round(pw * 0.48);
+  const cropLeft = Math.max(0, Math.round(pw * 0.50 - cropSide * 0.5));
+  const cropTop = Math.max(0, Math.round(ph * 0.195));
 
   const innerPhotoSize = size - 22;
   const circleMask = Buffer.from(

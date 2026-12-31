@@ -19,16 +19,13 @@ function supportsWebGL2() {
 
 function showFatal(message) {
   try {
-    const status = document.getElementById('poster-status');
-    const btn = document.getElementById('btn-tap-play');
+    const hint = document.getElementById('hint');
     const spinner = document.getElementById('spinner');
-    if (status) status.textContent = '加载异常 · ' + String(message || '未知错误').slice(0, 120);
-    if (btn) {
-      btn.textContent = '重新加载页面';
-      btn.classList.add('show');
-      btn.onclick = () => window.location.reload();
-    }
     if (spinner) spinner.classList.add('hide');
+    if (hint) {
+      hint.textContent = '加载异常 · ' + String(message || '未知错误').slice(0, 80);
+      hint.classList.add('show');
+    }
   } catch {}
 }
 

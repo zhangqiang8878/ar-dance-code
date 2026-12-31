@@ -1,11 +1,10 @@
 /**
- * Shared video & WeChat playback helpers for the New Year 3D Hologram AR H5 page.
- * Keeps the SBS alpha-split video element visible to WeChat's inline X5/WebKit
- * video engine and provides WeixinJSBridge playback unlocking.
+ * Shared video & WeChat direct-autoplay helpers for the New Year 3D Hologram AR H5 page.
+ * Starts playing inline muted immediately without any modal startup dialog.
  */
 
-export const VIDEO_URL = './videos/newyear-holo-sbs.mp4?v=1';
-export const AUDIO_URL = './audio/newyear-dance.m4a?v=1';
+export const VIDEO_URL = './videos/newyear-holo-sbs.mp4?v=2';
+export const AUDIO_URL = './audio/newyear-dance.m4a?v=2';
 
 export function getNewYearVideoElement() {
   let video = document.getElementById('ny-video');
@@ -14,12 +13,14 @@ export function getNewYearVideoElement() {
     video.id = 'ny-video';
     document.body.appendChild(video);
   }
+  video.autoplay = true;
   video.playsInline = true;
   video.muted = true;
   video.defaultMuted = true;
   video.loop = true;
   video.controls = false;
   video.preload = 'auto';
+  video.setAttribute('autoplay', '');
   video.setAttribute('playsinline', '');
   video.setAttribute('webkit-playsinline', '');
   video.setAttribute('x5-playsinline', 'true');
@@ -57,6 +58,7 @@ export function attemptMutedPlay(video) {
   if (!video) return Promise.resolve();
   try {
     video.muted = true;
+    video.defaultMuted = true;
     video.setAttribute('muted', '');
     const p = video.play();
     return p && typeof p.catch === 'function' ? p.catch(() => {}) : Promise.resolve();
@@ -99,7 +101,7 @@ export async function openRearCamera(camEl) {
   }
   const name = lastErr && lastErr.name ? lastErr.name : '';
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-    return { ok: false, reason: '未允许相机权限，可轻点「开相机」重新授权' };
+    return { ok: false, reason: '未允许相机权限，可点右上角「开相机」重试' };
   }
   return { ok: false, reason: '未检测到可用摄像头，已切换全息夜景舞台' };
 }

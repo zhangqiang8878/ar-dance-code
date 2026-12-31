@@ -17,18 +17,21 @@ test('newyear-ar H5 supports WeChat inline video, direct camera trigger, and Web
 
   assert.match(html, /src="\/src\/newyear-ar\.js"/);
   assert.match(html, /id="ny-video"/);
+  assert.match(html, /newyear-holo-sbs\.mp4\?v=2/);
+  assert.match(html, /autoplay muted playsinline/);
   assert.match(html, /id="cam"/);
   assert.match(html, /x5-playsinline="true"/);
   assert.match(html, /x5-video-player-type="h5"/);
-  assert.match(html, /id="poster-loader"/);
   assert.match(html, /id="btn-audio"/);
+  // Direct autoplay without any modal startup dialog or start button
+  assert.doesNotMatch(html, /id="poster-loader"|id="btn-tap-play"/);
 
   assert.match(bootJs, /supportsWebGL2/);
   assert.match(bootJs, /import\('\.\/newyear-ar-webgl\.js'\)/);
   assert.match(bootJs, /import\('\.\/newyear-ar-lite\.js'\)/);
 
-  assert.match(supportJs, /newyear-holo-sbs\.mp4\?v=1/);
-  assert.match(supportJs, /newyear-dance\.m4a\?v=1/);
+  assert.match(supportJs, /newyear-holo-sbs\.mp4\?v=2/);
+  assert.match(supportJs, /newyear-dance\.m4a\?v=2/);
   assert.match(supportJs, /WeixinJSBridge/);
   assert.match(supportJs, /getUserMedia/);
   assert.match(supportJs, /environment/);

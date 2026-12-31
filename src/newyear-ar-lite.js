@@ -16,9 +16,6 @@ const camEl = document.getElementById('cam');
 const fallbackStage = document.getElementById('fallback-stage');
 const glHost = document.getElementById('gl');
 const spinnerEl = document.getElementById('spinner');
-const posterLoader = document.getElementById('poster-loader');
-const posterStatus = document.getElementById('poster-status');
-const btnTapPlay = document.getElementById('btn-tap-play');
 const btnAudio = document.getElementById('btn-audio');
 const btnCam = document.getElementById('btn-cam');
 const btnReset = document.getElementById('btn-reset');
@@ -67,32 +64,9 @@ function markFirstVideoFrame() {
   if (videoHasFrame) return;
   videoHasFrame = true;
   if (spinnerEl) spinnerEl.classList.add('hide');
-  if (posterLoader) posterLoader.classList.add('hide');
   if (gestureTip) {
     gestureTip.classList.add('show');
     setTimeout(() => gestureTip.classList.remove('show'), 4000);
-  }
-}
-
-function refreshPosterOverlay() {
-  if (!posterLoader) return;
-  if (videoHasFrame) {
-    posterLoader.classList.add('hide');
-    return;
-  }
-  posterLoader.classList.remove('hide');
-  if (videoLoadFailed || danceVideo.error) {
-    if (spinnerEl) spinnerEl.classList.add('hide');
-    if (posterStatus) posterStatus.textContent = '视频加载失败 · 请轻点重试';
-    if (btnTapPlay) {
-      btnTapPlay.textContent = '重新加载视频';
-      btnTapPlay.classList.add('show');
-    }
-    return;
-  }
-  if (danceVideo.readyState >= 2 && danceVideo.paused) {
-    if (spinnerEl) spinnerEl.classList.add('hide');
-    if (posterStatus) posterStatus.textContent = '全息祝福已就绪 · 轻点开启';
   }
 }
 
@@ -101,7 +75,7 @@ function tryPlayVideoFromGesture() {
   danceVideo.defaultMuted = true;
   danceVideo.setAttribute('muted', '');
   const p = danceVideo.play();
-  if (p && typeof p.catch === 'function') p.catch(() => refreshPosterOverlay());
+  if (p && typeof p.catch === 'function') p.catch(() => {});
   if (Date.now() - lastVideoUnlockAt > 700) {
     lastVideoUnlockAt = Date.now();
     unlockWeixinVideo(danceVideo, () => {
@@ -112,7 +86,6 @@ function tryPlayVideoFromGesture() {
     syncAudioToVideo();
     danceAudio.play().catch(() => {});
   }
-  refreshPosterOverlay();
 }
 
 function toggleAudio() {
@@ -299,11 +272,15 @@ function loadVideo() {
   danceVideo.addEventListener('loadeddata', () => {
     videoLoaded = true;
     attemptMutedPlay(danceVideo);
-    refreshPosterOverlay();
+  });
+  danceVideo.addEventListener('canplay', () => {
+    videoLoaded = true;
+    attemptMutedPlay(danceVideo);
   });
   danceVideo.addEventListener('error', () => {
     videoLoadFailed = true;
-    refreshPosterOverlay();
+    if (spinnerEl) spinnerEl.classList.add('hide');
+    showHint('视频加载失败，轻点画面自动重试', 2600);
   });
   danceVideo.addEventListener('timeupdate', () => {
     if (danceVideo.currentTime > 0 && danceVideo.readyState >= 2) {
@@ -315,23 +292,23 @@ function loadVideo() {
     unlockWeixinVideo(danceVideo, () => attemptMutedPlay(danceVideo));
     startCamera();
   }, false);
-  danceVideo.src = VIDEO_URL;
-  danceVideo.load();
+  const curAttr = danceVideo.getAttribute('src') || '';
+  if (!curAttr.includes('newyear-holo-sbs.mp4?v=2')) {
+    danceVideo.src = VIDEO_URL;
+    danceVideo.load();
+  } else if (danceVideo.readyState >= 2) {
+    videoLoaded = true;
+  }
   attemptMutedPlay(danceVideo);
+  unlockWeixinVideo(danceVideo, () => attemptMutedPlay(danceVideo));
 }
 
 if (btnAudio) btnAudio.addEventListener('click', (e) => { e.stopPropagation(); toggleAudio(); });
 if (btnCam) btnCam.addEventListener('click', (e) => { e.stopPropagation(); startCamera(); });
 if (btnReset) btnReset.addEventListener('click', (e) => { e.stopPropagation(); userScale = 1; panX = 0; panY = 0; });
-const onPosterTap = (e) => {
-  e.stopPropagation();
-  tryPlayVideoFromGesture();
-  if (!cameraActive) startCamera();
-};
-if (btnTapPlay) btnTapPlay.addEventListener('click', onPosterTap);
-if (posterLoader) posterLoader.addEventListener('click', onPosterTap);
 document.addEventListener('touchstart', () => {
   if (!videoHasFrame || danceVideo.paused) tryPlayVideoFromGesture();
+  if (!cameraActive) startCamera();
 }, { passive: true, capture: true });
 
 const t0 = performance.now();

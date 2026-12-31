@@ -1,48 +1,36 @@
 import * as THREE from 'three';
-import { WorldCameraTracker, computeRealCameraFov } from './ar/worldCameraTracker.js';
-import { VisualPlaneScanner } from './ar/planeScanner.js';
-import {
-  SCAN_TIMEOUT_MS,
-  scanProgressAt,
-  shouldTimeoutPlace,
-  computeCameraAnchorScale,
-  computeFloorHitFromCamera,
-  computeXrViewerFallbackAnchor,
-} from './ar/quickPlacement.js';
 
 const VIDEO_URL = './videos/wei-dance-sbs.mp4';
-const EYE_HEIGHT = 1.44;
-const BASE_SUBJECT_HEIGHT = 1.62;
+const CARD_IMG_URL = './ar-card-wei-dance.png';
+const HOLO_HEIGHT_CARD = 0.9; // Hologram video height measured in card-width units
 
 const camEl = document.getElementById('cam');
-const scanCanvas = document.getElementById('scan-canvas');
 const glHost = document.getElementById('gl');
 const spinnerEl = document.getElementById('spinner');
-const topBarEl = document.getElementById('top-bar');
-const btnXr = document.getElementById('btn-xr');
 const btnAudio = document.getElementById('btn-audio');
-const btnRescan = document.getElementById('btn-rescan');
-const scanHud = document.getElementById('scan-hud');
-const scanTitle = document.getElementById('scan-title');
-const scanFill = document.getElementById('scan-fill');
-const scanSub = document.getElementById('scan-sub');
+const btnPose = document.getElementById('btn-pose');
+const btnCard = document.getElementById('btn-card');
+const trackHud = document.getElementById('track-hud');
+const trackTitle = document.getElementById('track-title');
+const trackSub = document.getElementById('track-sub');
+const trackThumb = document.getElementById('track-thumb');
+const btnViewCard = document.getElementById('btn-view-card');
+const btnFreeHud = document.getElementById('btn-free-hud');
+const lockBadge = document.getElementById('lock-badge');
+const lockText = document.getElementById('lock-text');
+const startCta = document.getElementById('start-cta');
+const btnStartCam = document.getElementById('btn-start-cam');
 const hintEl = document.getElementById('hint');
-const radarEl = document.getElementById('radar');
-const radarText = document.getElementById('radar-text');
-const btnBack = document.getElementById('btn-back');
-
-const xrOverlay = document.getElementById('xr-overlay');
-const xrStatus = document.getElementById('xr-status');
-const btnXrExit = document.getElementById('btn-xr-exit');
-const btnXrAudio = document.getElementById('btn-xr-audio');
-const btnXrRescan = document.getElementById('btn-xr-rescan');
+const previewBanner = document.getElementById('preview-banner');
+const cardModal = document.getElementById('card-modal');
+const btnCloseCard = document.getElementById('btn-close-card');
 
 const lowPower =
   (typeof navigator !== 'undefined' && navigator.deviceMemory <= 4) ||
   (typeof navigator !== 'undefined' && navigator.hardwareConcurrency <= 4);
 
 let hintTimer = null;
-function showHint(msg, autoHideMs = 0) {
+function showHint(msg, autoHideMs = 2400) {
   if (!msg) return;
   hintEl.textContent = msg;
   hintEl.classList.add('show');
@@ -51,13 +39,9 @@ function showHint(msg, autoHideMs = 0) {
     hintTimer = setTimeout(() => hintEl.classList.remove('show'), autoHideMs);
   }
 }
-function hideHint() {
-  clearTimeout(hintTimer);
-  hintEl.classList.remove('show');
-}
 
 // ============================================================================
-// 1. Side-by-Side Alpha-Split Video Texture & Hologram Shaders
+// 1. SBS Alpha-Split Hologram Video & Projected Shadow Shaders
 // ============================================================================
 const danceVideo = document.createElement('video');
 danceVideo.crossOrigin = 'anonymous';
@@ -87,11 +71,9 @@ const SBS_VERTEX_SHADER = /* glsl */ `
 
 const SBS_FRAGMENT_SHADER = /* glsl */ `
   precision highp float;
-
   uniform sampler2D uVideoTex;
   uniform vec2 uTexelSize;
   uniform float uOpacity;
-
   varying vec2 vUv;
 
   float sampleAlpha(vec2 uv) {
@@ -113,26 +95,20 @@ const SBS_FRAGMENT_SHADER = /* glsl */ `
     float aAvg = (a0 * 2.5 + a1 + a2 + a3 + a4) / 6.5;
 
     float alpha = smoothstep(0.06, 0.94, aAvg);
-
     float borderX = smoothstep(0.0, 0.012, vUv.x) * smoothstep(1.0, 0.988, vUv.x);
     float borderTop = smoothstep(1.0, 0.988, vUv.y);
     alpha *= borderX * borderTop * uOpacity;
-
     if (alpha < 0.015) discard;
 
-    float footContact = mix(0.92, 1.0, smoothstep(0.0, 0.035, vUv.y));
-    rgb *= footContact;
-
+    rgb *= mix(0.92, 1.0, smoothstep(0.0, 0.035, vUv.y));
     gl_FragColor = vec4(rgb, alpha);
   }
 `;
 
 const SHADOW_FRAGMENT_SHADER = /* glsl */ `
   precision highp float;
-
   uniform sampler2D uVideoTex;
   uniform float uShadowOpacity;
-
   varying vec2 vUv;
 
   float sampleMask(vec2 uv) {
@@ -143,20 +119,14 @@ const SHADOW_FRAGMENT_SHADER = /* glsl */ `
 
   void main() {
     vec2 p = vec2(vUv.x, 1.0 - vUv.y);
-    p.x -= p.y * 0.16;
-
-    float blur = mix(0.004, 0.022, p.y);
+    p.x -= p.y * 0.14;
+    float blur = mix(0.004, 0.02, p.y);
     float s = sampleMask(p) * 2.0;
-    s += sampleMask(p + vec2(blur, 0.0));
-    s += sampleMask(p - vec2(blur, 0.0));
-    s += sampleMask(p + vec2(0.0, blur));
-    s += sampleMask(p - vec2(0.0, blur));
-    s += sampleMask(p + vec2(blur, blur) * 0.7);
-    s += sampleMask(p - vec2(blur, blur) * 0.7);
-    s += sampleMask(p + vec2(blur, -blur) * 0.7);
-    s += sampleMask(p - vec2(blur, -blur) * 0.7);
+    s += sampleMask(p + vec2(blur, 0.0)) + sampleMask(p - vec2(blur, 0.0));
+    s += sampleMask(p + vec2(0.0, blur)) + sampleMask(p - vec2(0.0, blur));
+    s += sampleMask(p + vec2(blur, blur) * 0.7) + sampleMask(p - vec2(blur, blur) * 0.7);
+    s += sampleMask(p + vec2(blur, -blur) * 0.7) + sampleMask(p - vec2(blur, -blur) * 0.7);
     s /= 10.0;
-
     float fade = (1.0 - smoothstep(0.18, 0.98, p.y)) * smoothstep(0.0, 0.05, p.y);
     float alpha = smoothstep(0.08, 0.85, s) * fade * uShadowOpacity;
     if (alpha < 0.005) discard;
@@ -165,13 +135,16 @@ const SHADOW_FRAGMENT_SHADER = /* glsl */ `
 `;
 
 // ============================================================================
-// 2. Unified 3D World Scene (y = 0 floor plane in camera world coordinates)
+// 2. Three Scene (MindAR model-view space: camera fixed at origin, near 10 far 1e5)
 // ============================================================================
 const scene = new THREE.Scene();
 const w0 = glHost.clientWidth || window.innerWidth;
 const h0 = glHost.clientHeight || window.innerHeight;
-const camera = new THREE.PerspectiveCamera(computeRealCameraFov(w0, h0), w0 / h0, 0.04, 60);
-camera.position.set(0, EYE_HEIGHT, 0);
+const camera = new THREE.PerspectiveCamera(45, w0 / h0, 10, 100000);
+camera.matrixAutoUpdate = false;
+camera.matrix.identity();
+camera.matrixWorld.identity();
+camera.matrixWorldInverse.identity();
 
 const renderer = new THREE.WebGLRenderer({
   alpha: true,
@@ -184,121 +157,21 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.domElement.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;';
 glHost.appendChild(renderer.domElement);
 
-// --- 3D Floor Scanning Reticle FX (purely visual, never gates placement) ---
-const reticle = new THREE.Group();
-reticle.visible = false;
-scene.add(reticle);
-
-const reticleOuter = new THREE.Mesh(
-  new THREE.RingGeometry(0.17, 0.215, 48).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({
-    color: 0x38e8ff,
-    transparent: true,
-    opacity: 0.92,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  })
-);
-reticleOuter.position.y = 0.004;
-
-const reticleInner = new THREE.Mesh(
-  new THREE.RingGeometry(0.045, 0.07, 32).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({
-    color: 0x34d399,
-    transparent: true,
-    opacity: 0.92,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  })
-);
-reticleInner.position.y = 0.005;
-
-const reticleGrid = new THREE.Mesh(
-  new THREE.RingGeometry(0.28, 0.295, 48).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({
-    color: 0x38e8ff,
-    transparent: true,
-    opacity: 0.36,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  })
-);
-reticleGrid.position.y = 0.003;
-
-const reticleDisc = new THREE.GridHelper(1.3, 12, 0x38e8ff, 0x1d6f8c);
-reticleDisc.position.y = 0.002;
-reticleDisc.material.transparent = true;
-reticleDisc.material.opacity = 0.22;
-reticleDisc.material.depthWrite = false;
-
-reticle.add(reticleOuter, reticleInner, reticleGrid, reticleDisc);
-
-// --- Desktop Fallback Floor Grid (camera unavailable) ---
-const fallbackFloor = new THREE.GridHelper(10, 20, 0x38e8ff, 0x1e293b);
-fallbackFloor.material.opacity = 0.28;
-fallbackFloor.material.transparent = true;
-fallbackFloor.visible = false;
-scene.add(fallbackFloor);
-
-// --- World-Space Anchor: fixed position on the ground once placed ---
+// Anchor driven directly by MindAR worldMatrix * targetPostMatrix
 const anchor = new THREE.Group();
-anchor.position.set(0, 0, -2.3);
 anchor.visible = false;
+anchor.matrixAutoUpdate = false;
 scene.add(anchor);
 
-const aoCanvas = document.createElement('canvas');
-aoCanvas.width = 128;
-aoCanvas.height = 128;
-const aoCtx = aoCanvas.getContext('2d');
-const aoGrad = aoCtx.createRadialGradient(64, 64, 6, 64, 64, 60);
-aoGrad.addColorStop(0, 'rgba(0, 0, 0, 0.50)');
-aoGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.22)');
-aoGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-aoCtx.fillStyle = aoGrad;
-aoCtx.fillRect(0, 0, 128, 128);
+// Pose adapter: stands video upright relative to table card or vertical screen card
+const poseGroup = new THREE.Group();
+anchor.add(poseGroup);
 
-const contactShadow = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.95, 0.55),
-  new THREE.MeshBasicMaterial({
-    map: new THREE.CanvasTexture(aoCanvas),
-    transparent: true,
-    depthWrite: false,
-  })
-);
-contactShadow.rotation.x = -Math.PI / 2;
-contactShadow.position.y = 0.002;
-anchor.add(contactShadow);
+const yawGroup = new THREE.Group();
+poseGroup.add(yawGroup);
 
-const stageRingMat = new THREE.MeshBasicMaterial({
-  color: 0x38e8ff,
-  transparent: true,
-  opacity: 0.45,
-  side: THREE.DoubleSide,
-  depthWrite: false,
-});
-const stageRing = new THREE.Mesh(
-  new THREE.RingGeometry(0.42, 0.455, 64).rotateX(-Math.PI / 2),
-  stageRingMat
-);
-stageRing.position.y = 0.004;
-anchor.add(stageRing);
-
-const rippleMat = new THREE.MeshBasicMaterial({
-  color: 0x34d399,
-  transparent: true,
-  opacity: 0,
-  side: THREE.DoubleSide,
-  depthWrite: false,
-});
-const rippleRing = new THREE.Mesh(
-  new THREE.RingGeometry(0.42, 0.48, 64).rotateX(-Math.PI / 2),
-  rippleMat
-);
-rippleRing.position.y = 0.005;
-anchor.add(rippleRing);
-
-const figurePivot = new THREE.Group();
-anchor.add(figurePivot);
+const scaleGroup = new THREE.Group();
+yawGroup.add(scaleGroup);
 
 const sbsMaterial = new THREE.ShaderMaterial({
   uniforms: {
@@ -313,17 +186,76 @@ const sbsMaterial = new THREE.ShaderMaterial({
   depthWrite: true,
 });
 
-const defaultAspect = 560 / 864;
-const subjectGeo = new THREE.PlaneGeometry(BASE_SUBJECT_HEIGHT * defaultAspect, BASE_SUBJECT_HEIGHT);
-subjectGeo.translate(0, BASE_SUBJECT_HEIGHT / 2, 0);
-const subjectMesh = new THREE.Mesh(subjectGeo, sbsMaterial);
+const subjectMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(HOLO_HEIGHT_CARD * (560 / 864), HOLO_HEIGHT_CARD).translate(
+    0,
+    HOLO_HEIGHT_CARD / 2,
+    0
+  ),
+  sbsMaterial
+);
 subjectMesh.renderOrder = 3;
-figurePivot.add(subjectMesh);
+scaleGroup.add(subjectMesh);
+
+// Floor effects live on poseGroup's y=0 plane (card surface in flat mode)
+const floorGroup = new THREE.Group();
+poseGroup.add(floorGroup);
+
+const aoCanvas = document.createElement('canvas');
+aoCanvas.width = 128;
+aoCanvas.height = 128;
+const aoCtx = aoCanvas.getContext('2d');
+const aoGrad = aoCtx.createRadialGradient(64, 64, 6, 64, 64, 60);
+aoGrad.addColorStop(0, 'rgba(0, 0, 0, 0.48)');
+aoGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.2)');
+aoGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+aoCtx.fillStyle = aoGrad;
+aoCtx.fillRect(0, 0, 128, 128);
+
+const contactShadow = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.72, 0.44),
+  new THREE.MeshBasicMaterial({
+    map: new THREE.CanvasTexture(aoCanvas),
+    transparent: true,
+    depthWrite: false,
+  })
+);
+contactShadow.rotation.x = -Math.PI / 2;
+contactShadow.position.y = 0.002;
+floorGroup.add(contactShadow);
+
+const stageRingMat = new THREE.MeshBasicMaterial({
+  color: 0x38e8ff,
+  transparent: true,
+  opacity: 0.42,
+  side: THREE.DoubleSide,
+  depthWrite: false,
+});
+const stageRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.31, 0.335, 64).rotateX(-Math.PI / 2),
+  stageRingMat
+);
+stageRing.position.y = 0.004;
+floorGroup.add(stageRing);
+
+const rippleMat = new THREE.MeshBasicMaterial({
+  color: 0x34d399,
+  transparent: true,
+  opacity: 0,
+  side: THREE.DoubleSide,
+  depthWrite: false,
+});
+const rippleRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.32, 0.365, 64).rotateX(-Math.PI / 2),
+  rippleMat
+);
+rippleRing.position.y = 0.005;
+floorGroup.add(rippleRing);
 
 const shadowMaterial = new THREE.ShaderMaterial({
   uniforms: {
     uVideoTex: { value: videoTexture },
-    uShadowOpacity: { value: 0.34 },
+    uShadowOpacity: { value: 0.32 },
   },
   vertexShader: SBS_VERTEX_SHADER,
   fragmentShader: SHADOW_FRAGMENT_SHADER,
@@ -331,52 +263,44 @@ const shadowMaterial = new THREE.ShaderMaterial({
   depthWrite: false,
   side: THREE.DoubleSide,
 });
-const castShadowGeo = new THREE.PlaneGeometry(
-  BASE_SUBJECT_HEIGHT * defaultAspect * 1.08,
-  BASE_SUBJECT_HEIGHT * 0.72
+const castShadowMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(HOLO_HEIGHT_CARD * 0.72, HOLO_HEIGHT_CARD * 0.5).rotateX(-Math.PI / 2),
+  shadowMaterial
 );
-castShadowGeo.rotateX(-Math.PI / 2);
-castShadowGeo.translate(0, 0.003, -BASE_SUBJECT_HEIGHT * 0.34);
-const castShadowMesh = new THREE.Mesh(castShadowGeo, shadowMaterial);
+castShadowMesh.position.set(0, 0.003, -HOLO_HEIGHT_CARD * 0.24);
 castShadowMesh.renderOrder = 1;
-figurePivot.add(castShadowMesh);
+floorGroup.add(castShadowMesh);
+
+// Subtle grid shown only in explicit free preview mode
+const freeGrid = new THREE.GridHelper(4, 16, 0x38e8ff, 0x1e293b);
+freeGrid.position.y = -0.002;
+freeGrid.material.transparent = true;
+freeGrid.material.opacity = 0.25;
+freeGrid.visible = false;
+floorGroup.add(freeGrid);
 
 function syncVideoAspect() {
   if (!danceVideo.videoWidth || !danceVideo.videoHeight) return;
   const singleW = danceVideo.videoWidth * 0.5;
   const singleH = danceVideo.videoHeight;
-  const aspect = THREE.MathUtils.clamp(singleW / singleH, 0.35, 1.4);
-
+  const aspect = THREE.MathUtils.clamp(singleW / singleH, 0.3, 1.4);
   sbsMaterial.uniforms.uTexelSize.value.set(1 / singleW, 1 / singleH);
 
-  const newSubGeo = new THREE.PlaneGeometry(BASE_SUBJECT_HEIGHT * aspect, BASE_SUBJECT_HEIGHT);
-  newSubGeo.translate(0, BASE_SUBJECT_HEIGHT / 2, 0);
+  const width = HOLO_HEIGHT_CARD * aspect;
   subjectMesh.geometry.dispose();
-  subjectMesh.geometry = newSubGeo;
-
-  const newShGeo = new THREE.PlaneGeometry(
-    BASE_SUBJECT_HEIGHT * aspect * 1.08,
-    BASE_SUBJECT_HEIGHT * 0.72
-  );
-  newShGeo.rotateX(-Math.PI / 2);
-  newShGeo.translate(0, 0.003, -BASE_SUBJECT_HEIGHT * 0.34);
-  castShadowMesh.geometry.dispose();
-  castShadowMesh.geometry = newShGeo;
+  subjectMesh.geometry = new THREE.PlaneGeometry(width, HOLO_HEIGHT_CARD).translate(0, HOLO_HEIGHT_CARD / 2, 0);
 }
 
 // ============================================================================
-// 3. Video Loading & Original Soundtrack
+// 3. Video Playback & Audio
 // ============================================================================
 let videoLoaded = false;
 let audioUnlocked = false;
 
-function updateAudioButtons() {
+function updateAudioButton() {
   const isMuted = danceVideo.muted;
-  const label = isMuted ? '🔇 开声' : '🔊 静音';
-  btnAudio.textContent = label;
-  btnXrAudio.textContent = label;
+  btnAudio.textContent = isMuted ? '🔇 开声' : '🔊 静音';
   btnAudio.classList.toggle('accent', isMuted);
-  btnXrAudio.classList.toggle('accent', isMuted);
 }
 
 async function ensureVideoPlaying() {
@@ -386,7 +310,7 @@ async function ensureVideoPlaying() {
       await danceVideo.play();
     } catch {
       danceVideo.muted = true;
-      updateAudioButtons();
+      updateAudioButton();
       await danceVideo.play().catch(() => {});
     }
   }
@@ -396,17 +320,15 @@ function unmuteFromGesture(showFeedback = true) {
   if (!videoLoaded) return;
   danceVideo.muted = false;
   audioUnlocked = true;
-  updateAudioButtons();
+  updateAudioButton();
   ensureVideoPlaying();
-  if (showFeedback) {
-    showHint('已开启原声音乐', 1500);
-  }
+  if (showFeedback) showHint('已开启原声音乐', 1400);
 }
 
 function toggleAudio() {
   danceVideo.muted = !danceVideo.muted;
   audioUnlocked = !danceVideo.muted;
-  updateAudioButtons();
+  updateAudioButton();
   ensureVideoPlaying();
 }
 
@@ -416,13 +338,11 @@ function loadDanceVideo() {
       cleanup();
       videoLoaded = true;
       syncVideoAspect();
-      spinnerEl.classList.add('hide');
       ensureVideoPlaying();
       resolve(true);
     };
     const onErr = () => {
       cleanup();
-      spinnerEl.classList.add('hide');
       showHint('舞蹈视频加载失败，请刷新重试', 4000);
       resolve(false);
     };
@@ -438,416 +358,371 @@ function loadDanceVideo() {
 }
 
 // ============================================================================
-// 4. Camera, 2s Visual Scan FX & Fixed Real-World Anchor
+// 4. MindAR Image-Target Tracking (WeChat friendly: no WebXR / IMU required)
 // ============================================================================
-const tracker = new WorldCameraTracker();
-tracker.enableRelativeHeading(true);
-const scanner = new VisualPlaneScanner({ overlayCanvas: scanCanvas });
-scanner.resize(w0, h0);
+let controller = null;
+let targetDimensions = [];
+let postMatrices = [];
+let isEngineActive = false;
+let engineStarting = false;
+let cameraStream = null;
 
-let stream = null;
-let cameraActive = false;
-let cameraStarting = false;
-let imuRequested = false;
-
-// State: 'idle' | 'scanning' | 'placed' | 'studio'
-let arState = 'idle';
-let scanStartedAt = 0;
-let spawnProgress = 1;
+// mode: 'card' (MindAR card tracking) | 'free' (explicit non-anchored preview)
+let mode = 'card';
+let poseMode = 'flat'; // 'flat' (card lying flat on table) | 'vertical' (card upright on screen/stand)
+let hasLock = false;
+let activeTargetIndex = -1;
+let hRatio = 880 / 660;
+let popProgress = 1;
 let rippleProgress = 1;
-let lastRadarMs = 0;
+let userScale = 1.0;
+let currentScale = 1.0;
+let targetYawOffset = 0;
+let currentYawOffset = 0;
+let autoYaw = 0;
+const viewerLocalTmp = new THREE.Vector3();
 
-const reticleWorldPos = new THREE.Vector3(0, 0, -2.1);
-const anchorPos = new THREE.Vector3(0, 0, -2.1);
-const targetAnchorPos = new THREE.Vector3(0, 0, -2.1);
-let currentScale = 0.85;
-let targetScale = 0.85;
-let currentYaw = 0;
-
-let studioOrbitYaw = 0;
-let studioOrbitPitch = 0.16;
-let studioDist = 2.85;
-
-function enterPlaneScan() {
-  if (!cameraActive) return;
-  arState = 'scanning';
-  scanStartedAt = performance.now();
-  anchor.visible = false;
-  reticle.visible = true;
-  radarEl.classList.add('hidden');
-  topBarEl.classList.remove('show');
-  hideHint();
-
-  scanFill.style.width = '0%';
-  scanTitle.textContent = '正在扫描平面…';
-  scanSub.textContent = '2 秒内自动固定 · 轻点屏幕立即放置在实景中';
-  scanHud.classList.add('show');
-
-  camera.updateMatrixWorld();
-  const initialHit = computeFloorHitFromCamera(camera, { ndcY: -0.22, floorY: 0 });
-  reticleWorldPos.copy(initialHit.point);
-  reticle.position.copy(reticleWorldPos);
-
-  // Locked-mode optical flow keeps camera rotation tracking the real scene in both
-  // scan and placed phases, while placement itself is driven by tap or the 2s timer.
-  scanner.state = 'locked';
-  scanner.lockFlash = 0;
-  scanner.prevGray = null;
-  scanner.prevFeatures = [];
-  scanner.features = [];
-  scanner.flowDelta = { dx: 0, dy: 0 };
-  scanner.clearOverlay();
+function buildPostMatrices() {
+  postMatrices = targetDimensions.map(([tw, th]) =>
+    new THREE.Matrix4()
+      .makeTranslation(tw / 2, th / 2, 0)
+      .multiply(new THREE.Matrix4().makeScale(tw, tw, tw))
+  );
 }
 
-function placeAtWorldPoint(worldPoint, { distance = null, fromTap = false } = {}) {
-  arState = 'placed';
-  reticle.visible = false;
-  scanHud.classList.remove('show');
-  radarEl.classList.add('hidden');
-  hideHint();
+function applyPoseMode() {
+  btnPose.textContent = poseMode === 'flat' ? '平放模式' : '竖放模式';
+  btnPose.classList.toggle('active-mode', poseMode === 'vertical');
 
-  targetAnchorPos.set(worldPoint.x, 0, worldPoint.z);
-  anchorPos.copy(targetAnchorPos);
-  anchor.position.copy(anchorPos);
+  if (mode === 'free') {
+    poseGroup.rotation.set(0, 0, 0);
+    poseGroup.position.set(0, 0, 0);
+    floorGroup.visible = true;
+    freeGrid.visible = true;
+    lockText.textContent = '自由预览';
+    return;
+  }
 
-  const dist =
-    distance ??
-    Math.hypot(worldPoint.x - camera.position.x, worldPoint.z - camera.position.z);
-  targetScale = computeCameraAnchorScale(dist);
-  currentScale = targetScale;
+  freeGrid.visible = false;
+  if (poseMode === 'flat') {
+    // Card lying flat: card +Z points up out of table -> pose +Y rotated to +Z
+    poseGroup.rotation.set(Math.PI / 2, 0, 0);
+    poseGroup.position.set(0, 0, 0);
+    floorGroup.visible = true;
+  } else {
+    // Card standing upright: card +Y is world up, feet near card bottom edge
+    poseGroup.rotation.set(0, 0, 0);
+    poseGroup.position.set(0, -hRatio / 2 + 0.04, 0.015);
+    floorGroup.visible = false;
+  }
+  if (hasLock) {
+    lockText.textContent = poseMode === 'flat' ? '已固定在卡片 · 平放' : '已固定在卡片 · 竖放';
+  }
+}
 
-  currentYaw = Math.atan2(
-    camera.position.x - worldPoint.x,
-    camera.position.z - worldPoint.z
-  );
-  figurePivot.rotation.y = currentYaw;
+function showGuidance(title, sub) {
+  trackTitle.textContent = title;
+  trackSub.textContent = sub;
+  trackHud.classList.remove('hidden');
+  lockBadge.classList.remove('show');
+}
 
-  spawnProgress = 0;
+function handleLock(targetIdx) {
+  hasLock = true;
+  popProgress = 0.02;
   rippleProgress = 0;
   anchor.visible = true;
-  fallbackFloor.visible = false;
-  topBarEl.classList.add('show');
-
-  scanner.state = 'locked';
-  scanner.lockFlash = 0.55;
+  trackHud.classList.add('hidden');
+  lockBadge.classList.add('show');
+  applyPoseMode();
   ensureVideoPlaying();
+  showHint(danceVideo.muted ? '已锁定卡片 · 点「开声」播放原声 · 双指缩放' : '已锁定卡片实景位置', 2200);
+}
 
-  if (danceVideo.muted) {
-    showHint('已固定在实景位置 · 轻点开声 · 拖动移位 · 双指缩放', 2800);
-  } else if (fromTap) {
-    showHint('已固定在点击位置 · 拖动移位 · 双指缩放', 2000);
+function handleLost() {
+  if (!hasLock && !anchor.visible) return;
+  hasLock = false;
+  anchor.visible = false;
+  rippleMat.opacity = 0;
+  if (mode === 'card') {
+    showGuidance('卡片已离开视野', '将镜头重新对准追踪卡片，人物会自动回到卡片原位');
   }
 }
 
-function enterStudioFallback() {
-  arState = 'studio';
-  reticle.visible = false;
-  scanHud.classList.remove('show');
-  radarEl.classList.add('hidden');
-  fallbackFloor.visible = true;
+const tmpWorld = new THREE.Matrix4();
+const tmpMvp = new THREE.Matrix4();
 
-  targetAnchorPos.set(0, 0, 0);
-  anchorPos.set(0, 0, 0);
-  anchor.position.set(0, 0, 0);
-  targetScale = 1.0;
-  currentScale = 1.0;
-  figurePivot.rotation.y = 0;
-  spawnProgress = 1;
-  rippleProgress = 1;
-  anchor.visible = true;
-  topBarEl.classList.add('show');
-  showHint('未检测到摄像头 · 已进入 3D 预览（拖动旋转 / 滚轮缩放）', 3200);
-  ensureVideoPlaying();
-}
-
-async function startCamera() {
-  if (cameraActive || cameraStarting) return cameraActive;
+async function requestCameraStream() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    enterStudioFallback();
-    return false;
+    throw new Error('当前环境不支持调用摄像头');
   }
-
-  cameraStarting = true;
   const attempts = [
-    {
-      audio: false,
-      video: {
-        facingMode: { ideal: 'environment' },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-      },
-    },
+    { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } },
     { audio: false, video: { facingMode: 'environment' } },
     { audio: false, video: true },
   ];
-
-  let nextStream = null;
-  let lastErrName = '';
+  let lastErr = null;
   for (const constraints of attempts) {
     try {
-      nextStream = await navigator.mediaDevices.getUserMedia(constraints);
-      break;
-    } catch (err) {
-      lastErrName = err?.name || '';
-      if (lastErrName === 'NotAllowedError' || lastErrName === 'PermissionDeniedError') {
-        break;
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      if (cameraStream) {
+        cameraStream.getTracks().forEach((t) => t.stop());
       }
+      cameraStream = stream;
+      camEl.srcObject = stream;
+      camEl.muted = true;
+      await camEl.play();
+      if (camEl.videoWidth && camEl.videoHeight) {
+        camEl.setAttribute('width', String(camEl.videoWidth));
+        camEl.setAttribute('height', String(camEl.videoHeight));
+      }
+      camEl.classList.add('live');
+      return true;
+    } catch (err) {
+      lastErr = err;
+      if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') break;
     }
   }
+  throw lastErr || new Error('摄像头开启失败');
+}
 
-  cameraStarting = false;
-  if (!nextStream) {
-    if (lastErrName === 'NotFoundError' || lastErrName === 'DevicesNotFoundError') {
-      enterStudioFallback();
+async function startCardTracking() {
+  if (mode !== 'card') mode = 'card';
+  previewBanner.classList.remove('show');
+  startCta.classList.add('hidden');
+  applyPoseMode();
+
+  if (isEngineActive && controller) {
+    if (hasLock) {
+      anchor.visible = true;
+      trackHud.classList.add('hidden');
+      lockBadge.classList.add('show');
     } else {
-      showHint('轻点屏幕开启相机与平面扫描');
+      showGuidance('请将镜头对准追踪卡片', '对准你扫码的那张卡片，人物会自动固定在卡片上');
     }
+    return true;
+  }
+  if (engineStarting) return false;
+
+  engineStarting = true;
+  showGuidance('正在初始化 AR 追踪…', '首次加载本地识别模型需几秒钟，请稍候');
+  trackThumb.src = CARD_IMG_URL;
+
+  try {
+    if (!cameraStream) {
+      try {
+        await requestCameraStream();
+      } catch (camErr) {
+        spinnerEl.classList.add('hide');
+        engineStarting = false;
+        if (camErr?.name === 'NotAllowedError' || camErr?.name === 'PermissionDeniedError') {
+          showGuidance('需要摄像头权限', '授权后对准追踪卡片即可固定全息人物');
+        } else {
+          showGuidance('相机暂未能自动开启', '点击下方按钮或轻点屏幕开启相机');
+        }
+        startCta.classList.remove('hidden');
+        return false;
+      }
+    }
+
+    if (!camEl.videoWidth || !camEl.videoHeight) {
+      await new Promise((resolve) => {
+        if (camEl.readyState >= 1 && camEl.videoWidth) return resolve();
+        camEl.addEventListener('loadedmetadata', resolve, { once: true });
+        setTimeout(resolve, 1500);
+      });
+    }
+
+    const mindarUrl = new URL('./vendor/mindar/mindar-image.prod.js', window.location.href).href;
+    const targetUrl = new URL('./targets/wei-card.mind', window.location.href).href;
+    const [{ Controller }] = await Promise.all([
+      import(/* @vite-ignore */ mindarUrl),
+      videoLoaded ? Promise.resolve() : loadDanceVideo(),
+    ]);
+
+    if (!controller) {
+      controller = new Controller({
+        inputWidth: camEl.videoWidth || 1280,
+        inputHeight: camEl.videoHeight || 720,
+        filterMinCF: 0.0008,
+        filterBeta: 0.008,
+        warmupTolerance: 4,
+        missTolerance: 10,
+        maxTrack: 1,
+        onUpdate: (data) => {
+          if (data.type !== 'updateMatrix' || mode !== 'card' || !isEngineActive) return;
+          if (data.worldMatrix) {
+            const ti = data.targetIndex;
+            const dims = targetDimensions[ti];
+            if (!dims) return;
+            if (activeTargetIndex !== ti) {
+              activeTargetIndex = ti;
+              hRatio = dims[1] / dims[0];
+              applyPoseMode();
+            }
+            tmpWorld.fromArray(data.worldMatrix);
+            tmpMvp.multiplyMatrices(tmpWorld, postMatrices[ti]);
+            anchor.matrix.copy(tmpMvp);
+
+            const wasLocked = hasLock;
+            hasLock = true;
+            anchor.visible = true;
+            if (!wasLocked) {
+              handleLock(ti);
+            }
+          } else {
+            handleLost();
+          }
+        },
+      });
+
+      showGuidance('正在编译追踪目标…', '正在加载卡片特征数据');
+      const info = await controller.addImageTargets(targetUrl);
+      targetDimensions = info.dimensions || [];
+      buildPostMatrices();
+      if (targetDimensions[0]) hRatio = targetDimensions[0][1] / targetDimensions[0][0];
+      applyPoseMode();
+
+      resize();
+      showGuidance('正在预热识别引擎…', '马上就能识别追踪卡片');
+      await controller.dummyRun(camEl);
+    }
+
+    isEngineActive = true;
+    engineStarting = false;
+    spinnerEl.classList.add('hide');
+    startCta.classList.add('hidden');
+    hasLock = false;
+    anchor.visible = false;
+    controller.processVideo(camEl);
+    resize();
+    showGuidance('请将镜头对准追踪卡片', '对准你扫码的那张卡片（打印件或屏幕展示均可）');
+    return true;
+  } catch (err) {
+    console.error('[Wei AR] Tracking init failed:', err);
+    engineStarting = false;
+    isEngineActive = false;
+    spinnerEl.classList.add('hide');
+    showHint('追踪引擎启动失败：' + (err?.message || '未知错误'), 4500);
+    showGuidance('AR 追踪启动失败', '可检查网络后刷新重试，或先进入无卡预览');
     return false;
   }
-
-  stream = nextStream;
-  camEl.srcObject = stream;
-  try {
-    await camEl.play();
-  } catch {
-    showHint('轻点屏幕启动实景画面');
-  }
-
-  cameraActive = true;
-  camEl.classList.add('live');
-  fallbackFloor.visible = false;
-  camera.position.set(0, EYE_HEIGHT, 0);
-  tracker.start();
-  enterPlaneScan();
-  return true;
 }
 
-function stopCamera() {
-  scanner.stop();
-  tracker.stop();
-  if (stream) {
-    stream.getTracks().forEach((t) => t.stop());
-    stream = null;
-  }
-  camEl.srcObject = null;
-  camEl.classList.remove('live');
-  cameraActive = false;
-}
-
-// ============================================================================
-// 5. Optional WebXR 6DoF Mode (2s timeout fallback, non-required hit-test)
-// ============================================================================
-let xrSession = null;
-let xrHitSource = null;
-let xrRefSpace = null;
-let xrPlaced = false;
-let xrScanStartMs = null;
-let xrLastHitPos = null;
-let xrLastHitMs = 0;
-const xrLastViewerMatrix = new THREE.Matrix4();
-const xrCamWorldTmp = new THREE.Vector3();
-
-async function detectWebXrSupport() {
-  if (!navigator.xr || !navigator.xr.isSessionSupported) return;
-  try {
-    const ok = await navigator.xr.isSessionSupported('immersive-ar');
-    if (ok) btnXr.classList.remove('hidden');
-  } catch {
-    // Not supported
-  }
-}
-
-function resetXrPlacement() {
-  xrPlaced = false;
-  xrScanStartMs = null;
-  xrLastHitPos = null;
-  xrLastHitMs = 0;
-  anchor.visible = false;
-  reticle.visible = false;
-  xrStatus.textContent = '扫描平面中… 2 秒内自动固定，轻点立即放置';
-}
-
-function placeInXr(p) {
-  const xrCam = renderer.xr.getCamera();
-  xrCam.getWorldPosition(xrCamWorldTmp);
-  anchor.position.copy(p);
-  const dist = Math.hypot(p.x - xrCamWorldTmp.x, p.z - xrCamWorldTmp.z);
-  targetScale = computeCameraAnchorScale(dist, { factor: 0.42, min: 0.35, max: 1.0 });
-  currentScale = targetScale;
-  anchor.scale.setScalar(currentScale);
-  currentYaw = Math.atan2(xrCamWorldTmp.x - p.x, xrCamWorldTmp.z - p.z);
-  figurePivot.rotation.y = currentYaw;
-  anchor.visible = true;
-  reticle.visible = false;
-  xrPlaced = true;
-  xrStatus.textContent = '已固定在实景空间 · 可走动观看';
+function enterFreePreview() {
+  mode = 'free';
+  hasLock = false;
+  previewBanner.classList.add('show');
+  trackHud.classList.add('hidden');
+  lockBadge.classList.remove('show');
+  startCta.classList.add('hidden');
   ensureVideoPlaying();
+
+  // Fixed in-view placement, clearly labeled as non-anchored preview
+  poseMode = 'flat';
+  applyPoseMode();
+  freeGrid.visible = true;
+  anchor.matrix
+    .makeTranslation(0, -62, -300)
+    .multiply(new THREE.Matrix4().makeScale(150, 150, 150));
+  anchor.visible = true;
+  popProgress = 1;
+  userScale = 1.0;
+  currentScale = 1.0;
 }
 
-async function startWebXr() {
-  if (xrSession || !navigator.xr) return;
-  try {
-    stopCamera();
-    scanHud.classList.remove('show');
-    radarEl.classList.add('hidden');
-    topBarEl.classList.remove('show');
-    hideHint();
+function exitFreePreview() {
+  mode = 'card';
+  previewBanner.classList.remove('show');
+  freeGrid.visible = false;
+  hasLock = false;
+  anchor.visible = false;
+  applyPoseMode();
+  startCardTracking();
+}
 
-    const session = await navigator.xr.requestSession('immersive-ar', {
-      optionalFeatures: ['hit-test', 'local-floor', 'dom-overlay'],
-      domOverlay: { root: xrOverlay },
-    });
+function resize() {
+  const cw = glHost.clientWidth || window.innerWidth;
+  const ch = glHost.clientHeight || window.innerHeight;
+  renderer.setSize(cw, ch);
 
-    xrSession = session;
-    renderer.xr.enabled = true;
-    renderer.xr.setReferenceSpaceType('local');
-    await renderer.xr.setSession(session);
-
-    xrRefSpace = await session.requestReferenceSpace('local');
-    xrHitSource = null;
-    try {
-      const viewerSpace = await session.requestReferenceSpace('viewer');
-      if (session.requestHitTestSource) {
-        xrHitSource = await session.requestHitTestSource({ space: viewerSpace });
-      }
-    } catch {
-      xrHitSource = null;
+  if (mode === 'free' || !controller || !camEl.videoWidth) {
+    camera.fov = 45;
+    camera.aspect = cw / ch;
+    camera.updateProjectionMatrix();
+    if (camEl.videoWidth) {
+      camEl.style.top = '0px';
+      camEl.style.left = '0px';
+      camEl.style.width = `${cw}px`;
+      camEl.style.height = `${ch}px`;
     }
-
-    xrOverlay.classList.add('active');
-    resetXrPlacement();
-    ensureVideoPlaying();
-
-    session.addEventListener('select', () => {
-      if (!audioUnlocked) unmuteFromGesture(false);
-      if (xrPlaced) return;
-      if (reticle.visible) {
-        const p = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
-        placeInXr(p);
-      } else {
-        const { point } = computeXrViewerFallbackAnchor(xrLastViewerMatrix);
-        placeInXr(point);
-      }
-    });
-
-    session.addEventListener('end', () => {
-      xrHitSource?.cancel?.();
-      xrHitSource = null;
-      xrSession = null;
-      xrPlaced = false;
-      renderer.xr.enabled = false;
-      reticle.matrixAutoUpdate = true;
-      xrOverlay.classList.remove('active');
-      renderer.setAnimationLoop(null);
-      startCamera();
-      requestAnimationFrame(animate);
-    });
-
-    reticle.matrixAutoUpdate = false;
-    renderer.setAnimationLoop((time, frame) => {
-      if (!frame || !xrSession) return;
-      const viewerPose = frame.getViewerPose(xrRefSpace);
-      if (!viewerPose || viewerPose.emulatedPosition) {
-        anchor.visible = false;
-        reticle.visible = false;
-        return;
-      }
-
-      xrLastViewerMatrix.fromArray(viewerPose.transform.matrix);
-      if (xrScanStartMs === null) xrScanStartMs = time;
-
-      if (!xrPlaced) {
-        if (xrHitSource) {
-          const results = frame.getHitTestResults(xrHitSource);
-          const pose = results.length ? results[0].getPose(xrRefSpace) : null;
-          if (pose) {
-            reticle.visible = true;
-            reticle.matrix.fromArray(pose.transform.matrix);
-            if (!xrLastHitPos) xrLastHitPos = new THREE.Vector3();
-            xrLastHitPos.setFromMatrixPosition(reticle.matrix);
-            xrLastHitMs = time;
-          } else {
-            reticle.visible = false;
-          }
-        } else {
-          reticle.visible = false;
-        }
-
-        if (shouldTimeoutPlace(time - xrScanStartMs)) {
-          const target =
-            xrLastHitPos && time - xrLastHitMs < 800
-              ? xrLastHitPos
-              : computeXrViewerFallbackAnchor(xrLastViewerMatrix).point;
-          placeInXr(target);
-        }
-      }
-
-      if (xrPlaced) {
-        anchor.visible = true;
-        const xrCam = renderer.xr.getCamera();
-        xrCam.getWorldPosition(xrCamWorldTmp);
-        const desiredYaw = Math.atan2(
-          xrCamWorldTmp.x - anchor.position.x,
-          xrCamWorldTmp.z - anchor.position.z
-        );
-        let deltaYaw = desiredYaw - currentYaw;
-        while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
-        while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
-        currentYaw += deltaYaw * 0.12;
-        figurePivot.rotation.y = currentYaw;
-      }
-
-      renderer.render(scene, camera);
-    });
-  } catch {
-    showHint('当前设备暂不支持 6DoF WebXR，继续使用相机实景 AR', 2400);
-    startCamera();
+    return;
   }
+
+  const vw = camEl.videoWidth;
+  const vh = camEl.videoHeight;
+  camEl.setAttribute('width', String(vw));
+  camEl.setAttribute('height', String(vh));
+  const videoRatio = vw / vh;
+  const containerRatio = cw / ch;
+  let dispW, dispH;
+  if (videoRatio > containerRatio) {
+    dispH = ch;
+    dispW = dispH * videoRatio;
+  } else {
+    dispW = cw;
+    dispH = dispW / videoRatio;
+  }
+
+  const proj = controller.getProjectionMatrix();
+  const inputRatio = controller.inputWidth / controller.inputHeight;
+  const scaleFactor =
+    inputRatio > containerRatio ? vw / controller.inputWidth : vh / controller.inputHeight;
+  let visibleH;
+  if (inputRatio > containerRatio) {
+    visibleH = ch * scaleFactor;
+  } else {
+    visibleH = (cw / controller.inputWidth) * controller.inputHeight * scaleFactor;
+  }
+
+  const fovScale = ch / visibleH;
+  const fov = (2 * Math.atan((1 / proj[5]) * fovScale) * 180) / Math.PI;
+
+  camera.fov = fov;
+  camera.near = 10;
+  camera.far = 100000;
+  camera.aspect = cw / ch;
+  camera.updateProjectionMatrix();
+
+  camEl.style.top = `${-(dispH - ch) / 2}px`;
+  camEl.style.left = `${-(dispW - cw) / 2}px`;
+  camEl.style.width = `${dispW}px`;
+  camEl.style.height = `${dispH}px`;
 }
 
 // ============================================================================
-// 6. Touch & Mouse Gestures
+// 5. Gestures & UI Bindings
 // ============================================================================
 function bindControls() {
   const el = renderer.domElement;
   const pointers = new Map();
+  let lastPinchDist = null;
+  let lastSingleX = null;
   let downPos = null;
   let dragged = false;
-  let lastSingle = null;
-  let lastPinchDist = null;
-  let lastTapMs = 0;
 
-  const screenToNdc = (clientX, clientY) => {
-    const rect = el.getBoundingClientRect();
-    return {
-      x: ((clientX - rect.left) / rect.width) * 2 - 1,
-      y: -((clientY - rect.top) / rect.height) * 2 + 1,
-    };
-  };
-
-  const unlockPermissionsFromGesture = async () => {
-    if (!imuRequested) {
-      imuRequested = true;
-      const ok = await tracker.requestImuPermission();
-      if (ok) tracker.start();
-    }
-    if (!cameraActive && arState !== 'studio') {
-      await startCamera();
-    } else if (cameraActive && camEl.paused) {
-      camEl.play().catch(() => {});
-    }
+  const unlockAudioOnTouch = () => {
     ensureVideoPlaying();
   };
 
   el.addEventListener('pointerdown', (e) => {
-    unlockPermissionsFromGesture();
+    unlockAudioOnTouch();
     el.setPointerCapture?.(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
     if (pointers.size === 1) {
+      lastSingleX = e.clientX;
       downPos = { x: e.clientX, y: e.clientY };
       dragged = false;
-      lastSingle = { x: e.clientX, y: e.clientY };
       lastPinchDist = null;
     } else if (pointers.size === 2) {
       const [a, b] = Array.from(pointers.values());
@@ -860,265 +735,180 @@ function bindControls() {
     if (!pointers.has(e.pointerId)) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-    if (pointers.size === 1 && lastSingle) {
-      const dx = e.clientX - lastSingle.x;
-      const dy = e.clientY - lastSingle.y;
-      lastSingle = { x: e.clientX, y: e.clientY };
-
-      if (downPos && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 10) {
-        dragged = true;
-      }
-
-      if (arState === 'studio') {
-        studioOrbitYaw -= dx * 0.008;
-        studioOrbitPitch = THREE.MathUtils.clamp(studioOrbitPitch + dy * 0.006, 0.02, 0.72);
-      } else if (arState === 'placed' && dragged) {
-        camera.updateMatrixWorld();
-        const ndc = screenToNdc(e.clientX, e.clientY);
-        const hit = tracker.raycastFloorPlane(camera, ndc.x, ndc.y, 0);
-        if (hit.hitFloor) {
-          targetAnchorPos.set(hit.point.x, 0, hit.point.z);
-        }
+    if (pointers.size === 1 && lastSingleX !== null) {
+      const dx = e.clientX - lastSingleX;
+      lastSingleX = e.clientX;
+      if (downPos && Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 10) dragged = true;
+      if (dragged && anchor.visible) {
+        targetYawOffset = THREE.MathUtils.clamp(targetYawOffset + dx * 0.008, -1.1, 1.1);
       }
     } else if (pointers.size === 2) {
       const [a, b] = Array.from(pointers.values());
       const dist = Math.hypot(a.x - b.x, a.y - b.y);
       if (lastPinchDist && dist > 10) {
-        const ratio = dist / lastPinchDist;
-        targetScale = THREE.MathUtils.clamp(targetScale * ratio, 0.32, 1.35);
+        userScale = THREE.MathUtils.clamp(userScale * (dist / lastPinchDist), 0.5, 2.2);
       }
       lastPinchDist = dist;
     }
   });
 
-  const onPointerUp = (e) => {
-    const wasSingleTap = pointers.size === 1 && !dragged;
+  const onUp = (e) => {
+    const wasTap = pointers.size === 1 && !dragged;
     pointers.delete(e.pointerId);
-
-    if (wasSingleTap) {
-      const now = performance.now();
-      const isDoubleTap = now - lastTapMs < 290;
-      lastTapMs = now;
-
-      if (arState === 'scanning') {
-        if (!audioUnlocked) unmuteFromGesture(false);
-        camera.updateMatrixWorld();
-        const ndc = screenToNdc(e.clientX, e.clientY);
-        const hit = tracker.raycastFloorPlane(camera, ndc.x, ndc.y, 0);
-        placeAtWorldPoint(hit.point, { distance: hit.distance, fromTap: true });
-      } else if (arState === 'placed') {
-        if (isDoubleTap) {
-          enterPlaneScan();
-        } else if (!audioUnlocked || danceVideo.muted) {
-          unmuteFromGesture(true);
-        } else {
-          camera.updateMatrixWorld();
-          const ndc = screenToNdc(e.clientX, e.clientY);
-          const hit = tracker.raycastFloorPlane(camera, ndc.x, ndc.y, 0);
-          if (hit.hitFloor) {
-            targetAnchorPos.set(hit.point.x, 0, hit.point.z);
-          }
-        }
-      } else if (arState === 'studio') {
-        if (!audioUnlocked || danceVideo.muted) {
-          unmuteFromGesture(true);
-        }
+    if (wasTap) {
+      if (mode === 'free' || (mode === 'card' && hasLock)) {
+        if (danceVideo.muted) unmuteFromGesture(true);
+      } else if (!cameraStream) {
+        startCardTracking();
       }
     }
-
     if (pointers.size === 1) {
-      const [rem] = Array.from(pointers.values());
-      lastSingle = { x: rem.x, y: rem.y };
+      lastSingleX = Array.from(pointers.values())[0].x;
       lastPinchDist = null;
     } else if (pointers.size === 0) {
-      lastSingle = null;
+      lastSingleX = null;
       lastPinchDist = null;
       downPos = null;
     }
   };
-
-  el.addEventListener('pointerup', onPointerUp);
-  el.addEventListener('pointercancel', onPointerUp);
-
-  el.addEventListener(
-    'wheel',
-    (e) => {
-      e.preventDefault();
-      if (arState === 'studio') {
-        studioDist = THREE.MathUtils.clamp(studioDist + e.deltaY * 0.002, 1.5, 5.2);
-      } else {
-        const factor = e.deltaY > 0 ? 0.94 : 1.06;
-        targetScale = THREE.MathUtils.clamp(targetScale * factor, 0.32, 1.35);
-      }
-    },
-    { passive: false }
-  );
+  el.addEventListener('pointerup', onUp);
+  el.addEventListener('pointercancel', onUp);
 
   btnAudio.addEventListener('click', (e) => {
     e.stopPropagation();
     toggleAudio();
   });
-  btnRescan.addEventListener('click', (e) => {
+
+  btnPose.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (cameraActive) enterPlaneScan();
-  });
-  btnBack.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (cameraActive) enterPlaneScan();
-  });
-  btnXr.addEventListener('click', (e) => {
-    e.stopPropagation();
-    startWebXr();
+    if (mode === 'free') exitFreePreview();
+    poseMode = poseMode === 'flat' ? 'vertical' : 'flat';
+    applyPoseMode();
+    showHint(poseMode === 'flat' ? '平放模式：卡片平放桌面，人物立于卡片中心' : '竖放模式：卡片竖直展示，人物立于卡片下沿', 2400);
   });
 
-  btnXrExit.addEventListener('click', () => xrSession?.end());
-  btnXrAudio.addEventListener('click', () => toggleAudio());
-  btnXrRescan.addEventListener('click', () => resetXrPlacement());
+  const openCardModal = (e) => {
+    e?.stopPropagation();
+    cardModal.classList.remove('hidden');
+  };
+  btnCard.addEventListener('click', openCardModal);
+  btnViewCard.addEventListener('click', openCardModal);
+  trackThumb.addEventListener('click', openCardModal);
+  btnCloseCard.addEventListener('click', (e) => {
+    e.stopPropagation();
+    cardModal.classList.add('hidden');
+  });
+  cardModal.addEventListener('click', (e) => {
+    if (e.target === cardModal) cardModal.classList.add('hidden');
+  });
+
+  btnFreeHud.addEventListener('click', (e) => {
+    e.stopPropagation();
+    enterFreePreview();
+  });
+  previewBanner.addEventListener('click', () => exitFreePreview());
+  btnStartCam.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    startCta.classList.add('hidden');
+    if (!videoLoaded) await loadDanceVideo();
+    ensureVideoPlaying();
+    startCardTracking();
+  });
 }
 
 // ============================================================================
-// 7. Main Real-Time Render Loop
+// 6. Render Loop & Lifecycle
 // ============================================================================
 const clock = new THREE.Clock();
-const centerTmp = new THREE.Vector3();
+let lastRadarMs = 0;
 
 function animate() {
-  if (xrSession) return;
   requestAnimationFrame(animate);
-
   const dt = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
 
-  if (arState === 'studio') {
-    const camX = Math.sin(studioOrbitYaw) * Math.cos(studioOrbitPitch) * studioDist;
-    const camY = Math.max(0.45, Math.sin(studioOrbitPitch) * studioDist + 0.72);
-    const camZ = Math.cos(studioOrbitYaw) * Math.cos(studioOrbitPitch) * studioDist;
-    camera.position.set(camX, camY, camZ);
-    camera.lookAt(0, 0.82, 0);
+  if (mode === 'card' && hasLock) {
+    if (popProgress < 1) popProgress = Math.min(1, popProgress + dt * 3.2);
+  }
+  const easeOut = 1 - Math.pow(1 - popProgress, 3);
 
-    const smooth = 1 - Math.exp(-dt * 12);
-    currentScale += (targetScale - currentScale) * smooth;
-    anchor.scale.setScalar(currentScale);
+  const smooth = 1 - Math.exp(-dt * 14);
+  currentScale += (userScale - currentScale) * smooth;
+  scaleGroup.scale.setScalar(Math.max(0.01, currentScale * (mode === 'card' ? easeOut : 1)));
 
-    const desiredYaw = Math.atan2(camera.position.x - anchorPos.x, camera.position.z - anchorPos.z);
-    figurePivot.rotation.y = desiredYaw;
-    stageRingMat.opacity = 0.34 + 0.12 * Math.sin(elapsed * 2.8);
-  } else if (cameraActive) {
-    camera.position.set(0, EYE_HEIGHT, 0);
-    tracker.applyToCamera(camera, dt);
-    camera.updateMatrixWorld();
+  currentYawOffset += (targetYawOffset - currentYawOffset) * smooth;
 
-    // Visual-only optical flow mode: computes flowDelta continuously without
-    // TextureStability gating, and keeps the 2D corner overlay clean.
-    const scan = scanner.update(camEl, { mirrored: false, allowAuto: false });
-    if (!tracker.imuReceived && scan.flowDelta && (scan.flowDelta.dx || scan.flowDelta.dy)) {
-      tracker.feedVisualFlow(scan.flowDelta.dx, scan.flowDelta.dy, camera.fov, camera.aspect);
-    }
+  // Keep base pinned to card center; smoothly turn flat video around vertical axis toward viewer
+  // so user never sees a mirrored back-face or paper-thin edge while walking around the card.
+  if (anchor.visible && mode === 'card' && hasLock) {
+    anchor.updateMatrixWorld(true);
+    viewerLocalTmp.set(0, 0, 0);
+    poseGroup.worldToLocal(viewerLocalTmp);
+    const desiredYaw = Math.atan2(viewerLocalTmp.x, viewerLocalTmp.z);
+    let deltaYaw = desiredYaw - autoYaw;
+    while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
+    while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
+    autoYaw += deltaYaw * (1 - Math.exp(-dt * 10));
+    yawGroup.rotation.y = autoYaw + currentYawOffset;
+  } else {
+    yawGroup.rotation.y = currentYawOffset;
+  }
 
-    if (arState === 'scanning') {
-      const elapsedMs = performance.now() - scanStartedAt;
-      const pct = Math.round(scanProgressAt(elapsedMs) * 100);
-      scanFill.style.width = `${pct}%`;
-      scanTitle.textContent = elapsedMs < 800 ? '正在扫描平面…' : '正在锁定实景坐标…';
-
-      const hit = computeFloorHitFromCamera(camera, { ndcY: -0.28, floorY: 0 });
-      reticleWorldPos.lerp(hit.point, 1 - Math.exp(-dt * 14));
-      reticle.position.set(reticleWorldPos.x, 0, reticleWorldPos.z);
-
-      const pulse = 1 + 0.1 * Math.sin(elapsed * 6.5);
-      reticleOuter.scale.setScalar(pulse);
-      reticleGrid.scale.setScalar(1 + 0.16 * Math.sin(elapsed * 4.2));
-      reticleDisc.rotation.y = elapsed * 1.1;
-      reticleDisc.material.opacity = 0.16 + 0.1 * (0.5 + 0.5 * Math.sin(elapsed * 7.5));
-
-      if (shouldTimeoutPlace(elapsedMs)) {
-        // Hard 2s fallback: fix the dancer at a world-space point in front of the
-        // camera's current real-world pose (never tracked to screen center).
-        const defaultHit = computeFloorHitFromCamera(camera, { ndcY: -0.16, floorY: 0 });
-        placeAtWorldPoint(defaultHit.point, { distance: defaultHit.distance });
-      }
-    } else if (arState === 'placed') {
-      const smooth = 1 - Math.exp(-dt * 12);
-      anchorPos.lerp(targetAnchorPos, smooth);
-      anchor.position.copy(anchorPos);
-
-      currentScale += (targetScale - currentScale) * smooth;
-
-      if (spawnProgress < 1) {
-        spawnProgress = Math.min(1, spawnProgress + dt * 2.9);
-      }
-      const easeOut = 1 - Math.pow(1 - spawnProgress, 3);
-      anchor.scale.setScalar(Math.max(0.01, currentScale * easeOut));
-
-      if (rippleProgress < 1) {
-        rippleProgress = Math.min(1, rippleProgress + dt * 1.9);
-        rippleRing.scale.setScalar(1 + rippleProgress * 1.45);
-        rippleMat.opacity = (1 - rippleProgress) * 0.72;
-      } else {
-        rippleMat.opacity = 0;
-      }
-
-      stageRingMat.opacity = 0.34 + 0.12 * Math.sin(elapsed * 3.2);
-
-      // Flat video faces viewer smoothly around its FIXED world anchor position.
-      const desiredYaw = Math.atan2(
-        camera.position.x - anchorPos.x,
-        camera.position.z - anchorPos.z
-      );
-      let deltaYaw = desiredYaw - currentYaw;
-      while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
-      while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
-      currentYaw += deltaYaw * (1 - Math.exp(-dt * 10));
-      figurePivot.rotation.y = currentYaw;
-
-      const nowMs = performance.now();
-      if (nowMs - lastRadarMs > 140) {
-        lastRadarMs = nowMs;
-        centerTmp.set(anchorPos.x, BASE_SUBJECT_HEIGHT * 0.48 * currentScale, anchorPos.z);
-        const guide = tracker.getOffscreenGuide(centerTmp, camera);
-        if (guide.visible) {
-          radarEl.classList.add('hidden');
-        } else {
-          radarText.textContent = guide.label;
-          radarEl.classList.remove('hidden');
-        }
-      }
+  if (anchor.visible) {
+    stageRingMat.opacity = 0.3 + 0.12 * Math.sin(elapsed * 3.2);
+    if (rippleProgress < 1) {
+      rippleProgress = Math.min(1, rippleProgress + dt * 2.0);
+      rippleRing.scale.setScalar(1 + rippleProgress * 1.3);
+      rippleMat.opacity = (1 - rippleProgress) * 0.7;
+    } else {
+      rippleMat.opacity = 0;
     }
   }
 
   renderer.render(scene, camera);
+
+  const now = performance.now();
+  if (now - lastRadarMs > 120) {
+    lastRadarMs = now;
+    window.__WEI_AR_STATE__ = {
+      mode,
+      poseMode,
+      hasLock,
+      targetIndex: activeTargetIndex,
+      engineActive: isEngineActive,
+      anchorVisible: anchor.visible,
+      fov: camera.fov,
+      videoReadyState: danceVideo.readyState,
+      videoPaused: danceVideo.paused,
+      anchorPos: anchor.visible ? [anchor.matrix.elements[12], anchor.matrix.elements[13], anchor.matrix.elements[14]] : null,
+    };
+  }
 }
 
-// ============================================================================
-// 8. Resize, Lifecycle & Bootstrap
-// ============================================================================
-window.addEventListener('resize', () => {
-  const w = glHost.clientWidth || window.innerWidth;
-  const h = glHost.clientHeight || window.innerHeight;
-  camera.fov = computeRealCameraFov(w, h);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
-  renderer.setSize(w, h);
-  scanner.resize(w, h);
-});
-
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 200));
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     danceVideo.pause();
   } else {
-    if (cameraActive && camEl.paused) camEl.play().catch(() => {});
+    if (camEl.paused && camEl.srcObject) camEl.play().catch(() => {});
     ensureVideoPlaying();
   }
 });
-
 window.addEventListener('pagehide', () => {
-  stopCamera();
+  if (controller) {
+    try { controller.stopProcessVideo(); } catch {}
+  }
+  if (cameraStream) cameraStream.getTracks().forEach((t) => t.stop());
   danceVideo.pause();
 });
 
+window.__WEI_AR_DEBUG__ = { camera, anchor, poseGroup, scaleGroup, renderer };
+
 bindControls();
-updateAudioButtons();
-detectWebXrSupport();
+updateAudioButton();
+applyPoseMode();
+resize();
 loadDanceVideo();
-startCamera();
-requestAnimationFrame(animate);
+startCardTracking();
+animate();

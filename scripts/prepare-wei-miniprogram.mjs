@@ -1,12 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
-const SRC_SBS = path.join(ROOT, 'public', 'videos', 'wei-dance-sbs.mp4');
+const SRC_SBS = path.join(ROOT, 'public', 'videos', 'wei-holo-sbs-web.mp4');
 const SRC_AUDIO = path.join(ROOT, 'public', 'audio', 'wei-dance.m4a');
 const SRC_POSTER = path.join(ROOT, 'public', 'videos', 'wei-dance-poster.jpg');
 
@@ -18,12 +17,7 @@ fs.mkdirSync(OUT_ASSETS, { recursive: true });
 fs.mkdirSync(MAIN_ASSETS, { recursive: true });
 
 const outMp4 = path.join(OUT_ASSETS, 'wei-dance-sbs.mp4');
-execFileSync('ffmpeg', [
-  '-y', '-i', SRC_SBS,
-  '-an', '-c:v', 'libx264', '-preset', 'slow', '-crf', '26', '-pix_fmt', 'yuv420p',
-  '-movflags', '+faststart',
-  outMp4,
-], { stdio: 'inherit' });
+fs.copyFileSync(SRC_SBS, outMp4);
 
 fs.copyFileSync(SRC_AUDIO, path.join(OUT_ASSETS, 'wei-dance.m4a'));
 fs.copyFileSync(SRC_POSTER, path.join(MAIN_ASSETS, 'poster.jpg'));

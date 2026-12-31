@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { computeRealCameraFov } from './ar/worldCameraTracker.js';
 import { PhysicalAnchorTracker } from './ar/physicalAnchorTracker.js';
 
-const VIDEO_URL = './videos/wei-dance-sbs.mp4';
+const VIDEO_URL = './videos/wei-holo-sbs-web.mp4';
+const AUDIO_URL = './audio/wei-dance.m4a';
 const SUBJECT_HEIGHT = 1.5; // World units of hologram figure height
 
 const camEl = document.getElementById('cam');
@@ -10,6 +11,9 @@ const scanCanvas = document.getElementById('scan-canvas');
 const fallbackGrid = document.getElementById('fallback-grid');
 const glHost = document.getElementById('gl');
 const spinnerEl = document.getElementById('spinner');
+const posterLoader = document.getElementById('poster-loader');
+const posterStatus = document.getElementById('poster-status');
+const btnTapPlay = document.getElementById('btn-tap-play');
 const lockBadge = document.getElementById('lock-badge');
 const lockText = document.getElementById('lock-text');
 const btnAudio = document.getElementById('btn-audio');
@@ -47,6 +51,8 @@ const danceVideo = document.createElement('video');
 danceVideo.crossOrigin = 'anonymous';
 danceVideo.loop = true;
 danceVideo.muted = true;
+danceVideo.defaultMuted = true;
+danceVideo.setAttribute('muted', '');
 danceVideo.playsInline = true;
 danceVideo.setAttribute('playsinline', '');
 danceVideo.setAttribute('webkit-playsinline', '');
@@ -221,60 +227,164 @@ function resizeAll() {
 }
 
 // ============================================================================
-// 3. Video & Audio
+// 3. Video Texture Playback (pure video, muted autoplay) + Separate Original Audio
 // ============================================================================
+const danceAudio = new Audio(AUDIO_URL);
+danceAudio.preload = 'auto';
+danceAudio.loop = true;
+danceAudio.muted = true;
+danceAudio.playsInline = true;
+danceAudio.setAttribute('playsinline', '');
+
 let videoLoaded = false;
+let videoHasFrame = false;
+let videoLoadFailed = false;
+let audioUnlocked = false;
+let videoLoadStartMs = Date.now();
+
+subjectMesh.visible = false;
+shadowMesh.visible = false;
 
 function updateAudioLabels() {
-  const label = danceVideo.muted ? '🔇 开声' : '🔊 静音';
+  const isMuted = danceAudio.muted;
+  const label = isMuted ? '🔇 开声' : '🔊 静音';
   btnAudio.textContent = label;
   btnXrAudio.textContent = label;
 }
 
+function syncAudioToVideo() {
+  try {
+    const dur = danceVideo.duration || danceAudio.duration || 10;
+    danceAudio.currentTime = (danceVideo.currentTime || 0) % dur;
+  } catch {}
+}
+
+function markFirstVideoFrame() {
+  if (videoHasFrame) return;
+  videoHasFrame = true;
+  subjectMesh.visible = true;
+  shadowMesh.visible = true;
+  posterLoader.classList.add('hide');
+}
+
+function tryPlayVideoFromGesture() {
+  danceVideo.muted = true;
+  danceVideo.defaultMuted = true;
+  const p = danceVideo.play();
+  if (p && typeof p.catch === 'function') {
+    p.catch(() => { refreshPosterOverlay(); });
+  }
+  if (audioUnlocked && danceAudio.muted === false && danceAudio.paused) {
+    syncAudioToVideo();
+    danceAudio.play().catch(() => {});
+  }
+  refreshPosterOverlay();
+}
+
 async function ensureVideoPlaying() {
-  if (!videoLoaded) return;
+  if (videoLoadFailed) return;
   if (danceVideo.paused) {
     try {
       await danceVideo.play();
     } catch {
+      // Pure video has no audio track; retry once more with explicit muted attribute
       danceVideo.muted = true;
-      updateAudioLabels();
+      danceVideo.setAttribute('muted', '');
       await danceVideo.play().catch(() => {});
     }
+  }
+  refreshPosterOverlay();
+}
+
+function refreshPosterOverlay() {
+  if (videoHasFrame) {
+    posterLoader.classList.add('hide');
+    return;
+  }
+  posterLoader.classList.remove('hide');
+  if (videoLoadFailed || danceVideo.error) {
+    posterStatus.textContent = '视频加载失败 · 点下方按钮重试（检查网络）';
+    btnTapPlay.textContent = '重新加载视频';
+    btnTapPlay.classList.add('show');
+    return;
+  }
+  const stalledMs = Date.now() - videoLoadStartMs;
+  if (danceVideo.paused && danceVideo.readyState >= 1) {
+    posterStatus.textContent = '视频已就绪 · 需要轻点触发播放';
+    btnTapPlay.classList.add('show');
+  } else if (danceVideo.paused && stalledMs > 1800) {
+    posterStatus.textContent = '仍在缓冲视频 · 可轻点尝试播放';
+    btnTapPlay.textContent = '轻点播放全息视频';
+    btnTapPlay.classList.add('show');
+  } else {
+    posterStatus.textContent = '正在加载全息视频（也可轻点播放）…';
+    btnTapPlay.textContent = '轻点开始播放全息视频';
+    btnTapPlay.classList.toggle('show', stalledMs > 3000);
   }
 }
 
 function toggleAudio() {
-  danceVideo.muted = !danceVideo.muted;
+  if (danceAudio.muted) {
+    danceAudio.muted = false;
+    audioUnlocked = true;
+    syncAudioToVideo();
+    danceAudio.play().catch(() => {
+      danceAudio.muted = true;
+      updateAudioLabels();
+      showHint('音频播放受限，请再次轻点开声', 2200);
+    });
+  } else {
+    danceAudio.muted = true;
+    danceAudio.pause();
+  }
   updateAudioLabels();
-  ensureVideoPlaying();
+  showHint(danceAudio.muted ? '已静音' : '已开启原声音乐', 1400);
 }
 
 function loadDanceVideo() {
-  return new Promise((resolve) => {
-    const onReady = () => {
-      cleanup();
-      videoLoaded = true;
-      syncVideoAspect();
-      spinnerEl.classList.add('hide');
-      ensureVideoPlaying();
-      resolve(true);
-    };
-    const onErr = () => {
-      cleanup();
-      spinnerEl.classList.add('hide');
-      showHint('舞蹈视频加载失败，请刷新重试', 4000);
-      resolve(false);
-    };
-    const cleanup = () => {
-      danceVideo.removeEventListener('loadeddata', onReady);
-      danceVideo.removeEventListener('error', onErr);
-    };
-    danceVideo.addEventListener('loadeddata', onReady);
-    danceVideo.addEventListener('error', onErr);
-    danceVideo.src = VIDEO_URL;
-    danceVideo.load();
+  videoLoadStartMs = Date.now();
+  danceVideo.addEventListener('loadeddata', () => {
+    videoLoaded = true;
+    videoLoadFailed = false;
+    syncVideoAspect();
+    spinnerEl.classList.add('hide');
+    ensureVideoPlaying();
   });
+  danceVideo.addEventListener('error', () => {
+    videoLoadFailed = true;
+    spinnerEl.classList.add('hide');
+    refreshPosterOverlay();
+  });
+  danceVideo.addEventListener('playing', () => {
+    // playing event can fire before currentTime advances; check again on next frames too
+    refreshPosterOverlay();
+  });
+  if (typeof danceVideo.requestVideoFrameCallback === 'function') {
+    const onFrame = () => {
+      if (!danceVideo.paused && danceVideo.currentTime > 0.02) {
+        markFirstVideoFrame();
+      } else if (!videoHasFrame) {
+        danceVideo.requestVideoFrameCallback(onFrame);
+      }
+    };
+    danceVideo.addEventListener('loadeddata', () => danceVideo.requestVideoFrameCallback(onFrame));
+  }
+
+  danceVideo.src = VIDEO_URL;
+  danceVideo.load();
+  // Autoplay muted pure-video as soon as enough data exists
+  danceVideo.addEventListener('canplay', () => { ensureVideoPlaying(); }, { once: true });
+}
+
+function retryVideoLoad() {
+  videoLoadFailed = false;
+  videoHasFrame = false;
+  videoLoadStartMs = Date.now();
+  posterStatus.textContent = '正在重新加载视频…';
+  btnTapPlay.classList.remove('show');
+  danceVideo.muted = true;
+  danceVideo.load();
+  danceVideo.play().catch(() => refreshPosterOverlay());
 }
 
 // ============================================================================
@@ -719,7 +829,7 @@ function bindGestures() {
   let downPos = null, dragged = false, lastSingle = null, lastPinch = null;
 
   stage.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button')) return;
+    if (e.target.closest('button') || e.target.closest('#poster-loader')) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     ensureVideoPlaying();
     if (pointers.size === 1) {
@@ -755,7 +865,7 @@ function bindGestures() {
   });
 
   const onUp = (e) => {
-    const isTap = pointers.size === 1 && !dragged && arMode !== 'xr';
+    const isTap = pointers.size === 1 && !dragged && arMode !== 'xr' && !(e.target && e.target.closest && e.target.closest('#poster-loader'));
     pointers.delete(e.pointerId);
     if (isTap) {
       if (!cameraActive) {
@@ -773,6 +883,17 @@ function bindGestures() {
   stage.addEventListener('pointercancel', onUp);
 
   btnAudio.addEventListener('click', (e) => { e.stopPropagation(); toggleAudio(); });
+  btnTapPlay.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (videoLoadFailed || danceVideo.error) retryVideoLoad();
+    else tryPlayVideoFromGesture();
+  });
+  posterLoader.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (e.target === btnTapPlay) return;
+    if (videoLoadFailed || danceVideo.error) retryVideoLoad();
+    else tryPlayVideoFromGesture();
+  });
   btnXrAudio.addEventListener('click', (e) => { e.stopPropagation(); toggleAudio(); });
   btnRescan.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -788,6 +909,8 @@ function bindGestures() {
 // 7. Render Loop & Bootstrap
 // ============================================================================
 const clock = new THREE.Clock();
+let lastPosterRefreshMs = 0;
+let lastAudioSyncMs = 0;
 
 function animate() {
   if (xrSession) return;
@@ -797,6 +920,23 @@ function animate() {
   const nowMs = performance.now();
 
   processVisionTick(nowMs);
+
+  if (!videoHasFrame && danceVideo.readyState >= 2 && !danceVideo.paused && danceVideo.currentTime > 0.02) {
+    markFirstVideoFrame();
+  }
+  if (!videoHasFrame && nowMs - lastPosterRefreshMs > 300) {
+    lastPosterRefreshMs = nowMs;
+    refreshPosterOverlay();
+  }
+  if (!danceAudio.muted && !danceAudio.paused && nowMs - lastAudioSyncMs > 800) {
+    lastAudioSyncMs = nowMs;
+    const dur = danceVideo.duration || 10;
+    const aPos = danceAudio.currentTime % dur, vPos = danceVideo.currentTime % dur;
+    let drift = aPos - vPos;
+    if (drift > dur / 2) drift -= dur;
+    if (drift < -dur / 2) drift += dur;
+    if (Math.abs(drift) > 0.3) syncAudioToVideo();
+  }
 
   if (arMode === 'anchored') {
     pointToAnchorWorld(targetScreenX, targetScreenY, baseDepth * targetDepthScale, targetAnchorPos);
@@ -808,7 +948,7 @@ function animate() {
     floorRingMat.opacity = 0.34 + 0.12 * Math.sin(elapsed * 3.4);
   } else {
     // Unanchored floating hologram in scene (explicitly labeled 未固定)
-    pointToAnchorWorld(0.5, 0.58, 2.5, targetAnchorPos);
+    pointToAnchorWorld(0.5, 0.64, 2.8, targetAnchorPos);
     const alpha = 1 - Math.exp(-dt * 5);
     anchor.position.lerp(targetAnchorPos, alpha);
     currentScale += (userScale * 0.92 - currentScale) * alpha;
@@ -828,20 +968,26 @@ function animate() {
     userScale: Number(userScale.toFixed(3)),
     trackerState: tracker.state,
     trackedCount: tracker.lastFeatureCount,
+    videoHasFrame,
+    videoPaused: danceVideo.paused,
+    videoReadyState: danceVideo.readyState,
+    videoTime: Number((danceVideo.currentTime || 0).toFixed(2)),
   };
 }
 
 window.addEventListener('resize', resizeAll);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) danceVideo.pause();
+  if (document.hidden) { danceVideo.pause(); danceAudio.pause(); }
   else {
     ensureVideoPlaying();
+    if (audioUnlocked && !danceAudio.muted) danceAudio.play().catch(() => {});
     if (cameraActive && camEl.paused) camEl.play().catch(() => {});
   }
 });
 window.addEventListener('pagehide', () => {
   stopCamera();
   danceVideo.pause();
+  danceAudio.pause();
 });
 
 window.__WEI_DEBUG__ = { tracker, anchor, camera };
@@ -858,7 +1004,7 @@ detectWebXr().then((ok) => {
 });
 
 function placeInitialAnchor() {
-  pointToAnchorWorld(0.5, 0.58, 2.5, anchor.position);
+  pointToAnchorWorld(0.5, 0.64, 2.8, anchor.position);
   anchor.scale.setScalar(userScale * 0.92);
   setBadge('scanning');
 }

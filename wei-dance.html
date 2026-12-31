@@ -99,6 +99,29 @@
     }
     #hint.show { opacity: 1; }
 
+    /* Poster fallback shown until the first decoded video frame is actually on the GPU */
+    #poster-loader {
+      position: fixed; left: 50%; top: 44%; transform: translate(-50%, -50%); z-index: 18;
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
+      padding: 14px 18px 16px; border-radius: 20px;
+      background: rgba(8, 13, 24, 0.72); border: 1px solid rgba(56, 232, 255, 0.38);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      box-shadow: 0 0 32px rgba(56, 232, 255, 0.14); cursor: pointer;
+      transition: opacity 0.25s ease;
+    }
+    #poster-loader.hide { display: none; }
+    .poster-thumb {
+      width: 92px; height: 132px; object-fit: cover; border-radius: 12px;
+      border: 1px solid rgba(56, 232, 255, 0.5); background: #0b1220;
+    }
+    #poster-status { font-size: 12.5px; font-weight: 600; color: #e2e8f0; text-align: center; }
+    #btn-tap-play {
+      appearance: none; border: none; border-radius: 999px; padding: 9px 18px;
+      font-size: 13px; font-weight: 700; color: #06131c; cursor: pointer;
+      background: linear-gradient(135deg, #38e8ff, #34d399); display: none;
+    }
+    #btn-tap-play.show { display: inline-block; }
+
     /* Optional native WebXR SLAM overlay */
     #xr-overlay { position: fixed; inset: 0; z-index: 50; display: none; pointer-events: none; }
     #xr-overlay.active { display: block; }
@@ -121,6 +144,12 @@
     <canvas id="scan-canvas"></canvas>
     <div id="gl"></div>
     <div id="spinner"></div>
+
+    <div id="poster-loader">
+      <img class="poster-thumb" src="./videos/wei-dance-poster.jpg" alt="全息人物预览" />
+      <div id="poster-status">正在加载全息视频…</div>
+      <button id="btn-tap-play" type="button">轻点开始播放全息视频</button>
+    </div>
 
     <div id="lock-badge"><span class="dot"></span><span id="lock-text">未固定 · 正在开启相机…</span></div>
 

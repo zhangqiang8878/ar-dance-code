@@ -13,10 +13,15 @@ test('wei-dance H5 anchors only on tracked physical features, never fake-timer o
   assert.match(html, /id="cam"/);
   assert.match(html, /id="scan-canvas"/);
   assert.match(html, /id="lock-badge"/);
+  assert.match(html, /id="poster-loader"/);
+  assert.match(html, /id="btn-tap-play"/);
   assert.match(html, /id="btn-audio"/);
 
   assert.match(js, /PhysicalAnchorTracker/);
-  assert.match(js, /wei-dance-sbs\.mp4/);
+  assert.match(js, /wei-holo-sbs-web\.mp4/);
+  assert.match(js, /wei-dance\.m4a/);
+  assert.match(js, /markFirstVideoFrame/);
+  assert.match(js, /danceVideo\.setAttribute\('muted', ''\)/);
   assert.match(js, /lockWithGray/);
   assert.match(js, /pointToAnchorWorld/);
   assert.match(js, /enterScanning\('原物理位置已丢失/);
@@ -28,8 +33,9 @@ test('wei-dance H5 anchors only on tracked physical features, never fake-timer o
 });
 
 test('Hologram SBS video and AR QR code outputs exist', () => {
-  const videoPath = path.join(ROOT, 'public', 'videos', 'wei-dance-sbs.mp4');
-  assert.ok(fs.statSync(videoPath).size > 1_000_000);
+  const videoPath = path.join(ROOT, 'public', 'videos', 'wei-holo-sbs-web.mp4');
+  assert.ok(fs.statSync(videoPath).size > 700_000);
+  assert.ok(fs.statSync(path.join(ROOT, 'public/audio/wei-dance.m4a')).size > 50_000);
   const head = Buffer.alloc(12);
   const fd = fs.openSync(videoPath, 'r');
   fs.readSync(fd, head, 0, 12, 0);

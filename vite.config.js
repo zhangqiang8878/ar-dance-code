@@ -9,7 +9,8 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     assetsDir: 'assets',
-    target: 'es2020',
+    // Older WeChat WebViews may lack WebGL2 and optional chaining; transpile to ES2017
+    target: 'es2017',
     rollupOptions: {
       input: {
         main: path.resolve(__dirname, 'index.html'),
@@ -17,6 +18,7 @@ export default defineConfig({
         logo: path.resolve(__dirname, 'logo.html'),
         logoSimple: path.resolve(__dirname, 'logo-simple.html'),
         weiDance: path.resolve(__dirname, 'wei-dance.html'),
+        newyearAr: path.resolve(__dirname, 'newyear-ar.html'),
       },
       output: {
         manualChunks: {

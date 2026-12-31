@@ -13,6 +13,7 @@
     "preview": "vite preview --host",
     "generate:code": "node scripts/generate-ar-code.mjs",
     "generate:wei-code": "node scripts/generate-wei-ar-code.mjs",
+    "generate:newyear-code": "node scripts/generate-newyear-ar-code.mjs",
     "prepare:wei-mini": "node scripts/prepare-wei-miniprogram.mjs",
     "compile:target": "node scripts/compile-mind-target.mjs",
     "ar:all": "npm run generate:code && npm run compile:target && npm run build"

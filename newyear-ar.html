@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#14070d" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <title>新年快乐 · 3D 全息 AR 祝福</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #10060c; color: #fff8eb;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      user-select: none; -webkit-user-select: none; touch-action: none;
+    }
+    #stage {
+      position: relative; width: 100%; height: 100vh; height: 100dvh; overflow: hidden;
+      background: radial-gradient(circle at 50% 36%, #2c0f1e 0%, #11060c 68%, #070309 100%);
+    }
+    #ny-video {
+      position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover;
+      z-index: 0; opacity: 0.001; pointer-events: none; background: transparent;
+    }
+    #cam {
+      position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+      z-index: 1; opacity: 0; transition: opacity 0.3s ease; pointer-events: none;
+    }
+    #cam.live { opacity: 1; }
+    #fallback-stage {
+      position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0;
+      background:
+        radial-gradient(circle at 50% 78%, rgba(255, 196, 70, 0.16), transparent 52%),
+        linear-gradient(rgba(255, 209, 102, 0.07) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(56, 232, 255, 0.06) 1px, transparent 1px);
+      background-size: 100% 100%, 40px 40px, 40px 40px;
+      transition: opacity 0.3s ease;
+    }
+    #fallback-stage.show { opacity: 1; }
+    #gl { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+
+    #spinner {
+      position: absolute; left: 50%; top: 44%; width: 38px; height: 38px; margin: -19px 0 0 -19px;
+      z-index: 10; border-radius: 50%;
+      border: 3px solid rgba(255, 214, 102, 0.22); border-top-color: #ffd166;
+      animation: spin 0.85s linear infinite; pointer-events: none; transition: opacity 0.25s ease;
+    }
+    #spinner.hide { opacity: 0; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    #brand-badge {
+      position: fixed; top: calc(14px + env(safe-area-inset-top)); left: 14px; z-index: 15;
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 7px 13px; border-radius: 999px;
+      background: rgba(34, 8, 16, 0.68);
+      border: 1px solid rgba(255, 209, 102, 0.52);
+      color: #fde68a; font-size: 12.5px; font-weight: 700; letter-spacing: 0.5px;
+      pointer-events: none;
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+    }
+    #brand-badge .spark {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: #ffd166; box-shadow: 0 0 10px #ffd166;
+    }
+
+    #top-bar {
+      position: fixed; top: calc(14px + env(safe-area-inset-top)); right: 12px; z-index: 16;
+      display: flex; gap: 7px;
+    }
+    .mini-btn {
+      appearance: none; border: 1px solid rgba(255, 226, 154, 0.34); border-radius: 999px;
+      padding: 7px 12px; background: rgba(24, 10, 18, 0.72); color: #fff8eb;
+      font-size: 12.5px; font-weight: 600; cursor: pointer;
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    }
+    .mini-btn.accent {
+      border-color: rgba(255, 209, 102, 0.65);
+      background: linear-gradient(135deg, rgba(168, 22, 38, 0.84), rgba(114, 16, 30, 0.86));
+      color: #fef3c7;
+    }
+    .mini-btn.hidden { display: none; }
+
+    #hint {
+      position: fixed; left: 50%; top: calc(58px + env(safe-area-inset-top)); transform: translateX(-50%);
+      z-index: 20; padding: 8px 14px; border-radius: 999px;
+      background: rgba(24, 8, 16, 0.86); border: 1px solid rgba(255, 209, 102, 0.4);
+      color: #fef3c7; font-size: 12px; font-weight: 600;
+      white-space: nowrap; max-width: calc(100vw - 28px); overflow: hidden; text-overflow: ellipsis;
+      pointer-events: none; opacity: 0; transition: opacity 0.22s ease;
+    }
+    #hint.show { opacity: 1; }
+
+    #gesture-tip {
+      position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom));
+      transform: translateX(-50%); z-index: 14;
+      padding: 8px 15px; border-radius: 999px;
+      background: rgba(18, 8, 14, 0.62); border: 1px solid rgba(255, 209, 102, 0.32);
+      color: rgba(254, 243, 199, 0.92); font-size: 11.5px; font-weight: 500;
+      white-space: nowrap; pointer-events: none;
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      opacity: 0; transition: opacity 0.45s ease;
+    }
+    #gesture-tip.show { opacity: 1; }
+
+    /* Compact festive poster overlay shown only until the first GPU video frame decodes */
+    #poster-loader {
+      position: fixed; left: 50%; top: 46%; transform: translate(-50%, -50%); z-index: 18;
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
+      padding: 16px 20px 18px; border-radius: 22px;
+      background: rgba(28, 8, 16, 0.82); border: 1px solid rgba(255, 209, 102, 0.52);
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.48), 0 0 28px rgba(255, 196, 70, 0.18);
+      cursor: pointer; transition: opacity 0.25s ease;
+    }
+    #poster-loader.hide { display: none; }
+    .poster-thumb {
+      width: 100px; height: 158px; object-fit: cover; border-radius: 14px;
+      border: 1.5px solid rgba(255, 209, 102, 0.62); background: #190910;
+    }
+    #poster-status { font-size: 12.5px; font-weight: 600; color: #fef3c7; text-align: center; }
+    #btn-tap-play {
+      appearance: none; border: none; border-radius: 999px; padding: 10px 20px;
+      font-size: 13px; font-weight: 700; color: #450a0a; cursor: pointer;
+      background: linear-gradient(135deg, #ffe28a, #f59e0b);
+      box-shadow: 0 4px 16px rgba(245, 158, 11, 0.36);
+      display: none;
+    }
+    #btn-tap-play.show { display: inline-block; }
+
+    #xr-overlay { position: fixed; inset: 0; z-index: 50; display: none; pointer-events: none; }
+    #xr-overlay.active { display: block; }
+    #xr-top {
+      position: fixed; top: calc(14px + env(safe-area-inset-top)); left: 14px; right: 14px;
+      display: flex; justify-content: space-between; pointer-events: auto;
+    }
+    #xr-status {
+      position: fixed; left: 50%; bottom: calc(28px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+      padding: 10px 18px; border-radius: 999px; background: rgba(24, 8, 16, 0.84);
+      border: 1px solid rgba(255, 209, 102, 0.5); color: #fef3c7; font-size: 13px; font-weight: 600; white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <video id="ny-video" muted playsinline webkit-playsinline x5-playsinline="true"
+      x5-video-player-type="h5" x5-video-player-fullscreen="false"
+      disablepictureinpicture preload="auto" loop aria-hidden="true"
+      poster="./videos/newyear-poster.jpg"></video>
+    <video id="cam" autoplay muted playsinline webkit-playsinline x5-playsinline="true"></video>
+    <div id="fallback-stage"></div>
+    <div id="gl"></div>
+    <div id="spinner"></div>
+
+    <div id="poster-loader">
+      <img class="poster-thumb" src="./videos/newyear-poster.jpg" alt="新年快乐 3D 全息祝福" />
+      <div id="poster-status">正在开启相机与 3D 全息祝福…</div>
+      <button id="btn-tap-play" class="show" type="button">▶ 开启 3D 全息新年祝福</button>
+    </div>
+
+    <div id="brand-badge"><span class="spark"></span><span>新年快乐 · 3D全息AR</span></div>
+
+    <div id="top-bar">
+      <button id="btn-xr" class="mini-btn hidden" type="button">空间AR</button>
+      <button id="btn-cam" class="mini-btn hidden" type="button">📷 开相机</button>
+      <button id="btn-audio" class="mini-btn accent" type="button">🔇 开声</button>
+      <button id="btn-reset" class="mini-btn" type="button">↻ 复位</button>
+    </div>
+
+    <div id="hint"></div>
+    <div id="gesture-tip">左右滑动旋转立体视角 · 双指缩放/拖动 · 点右上角开原声</div>
+  </div>
+
+  <div id="xr-overlay">
+    <div id="xr-top">
+      <button id="btn-xr-exit" class="mini-btn" type="button">退出空间AR</button>
+      <button id="btn-xr-audio" class="mini-btn accent" type="button">🔇 开声</button>
+    </div>
+    <div id="xr-status">3D 全息祝福已悬浮在实景空间中</div>
+  </div>
+
+  <script>
+    (function () {
+      function reportBootError(message) {
+        if (window.__NY_RENDER_PATH__) return;
+        var loader = document.getElementById('poster-loader');
+        if (!loader || loader.classList.contains('hide')) return;
+        var st = document.getElementById('poster-status');
+        var btn = document.getElementById('btn-tap-play');
+        var spinner = document.getElementById('spinner');
+        if (st) st.textContent = '启动异常 · ' + String(message || '脚本错误').slice(0, 90);
+        if (spinner) spinner.classList.add('hide');
+        if (btn) {
+          btn.textContent = '重新加载页面';
+          btn.classList.add('show');
+          btn.onclick = function () { window.location.reload(); };
+        }
+      }
+      window.addEventListener('error', function (e) {
+        reportBootError((e && e.message) || '脚本加载失败');
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        var r = e && e.reason;
+        reportBootError((r && (r.message || r)) || 'Promise 异常');
+      });
+    })();
+  </script>
+  <script type="module" src="/src/newyear-ar.js"></script>
+</body>
+</html>

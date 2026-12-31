@@ -31,6 +31,7 @@ const btnAudio = document.getElementById('btn-audio');
 const btnCam = document.getElementById('btn-cam');
 const btnReset = document.getElementById('btn-reset');
 const hintEl = document.getElementById('hint');
+const tapPlayBtn = document.getElementById('tap-play');
 const gestureTip = document.getElementById('gesture-tip');
 
 const params = new URLSearchParams(location.search);
@@ -49,6 +50,16 @@ function showHint(msg, ms = 2200) {
   hintEl.classList.add('show');
   clearTimeout(hintTimer);
   if (ms > 0) hintTimer = setTimeout(() => hintEl.classList.remove('show'), ms);
+}
+
+function showTapPlayButton() {
+  if (!tapPlayBtn) return;
+  tapPlayBtn.classList.add('show');
+}
+
+function hideTapPlayButton() {
+  if (!tapPlayBtn) return;
+  tapPlayBtn.classList.remove('show');
 }
 
 // ============================================================================
@@ -319,10 +330,7 @@ function markFirstVideoFrame() {
     logTimeline('poster-hide');
   }
   if (spinnerEl) spinnerEl.classList.add('hide');
-  if (hintEl && hintEl.dataset.waitHint === '1') {
-    hintEl.classList.remove('show');
-    delete hintEl.dataset.waitHint;
-  }
+  hideTapPlayButton();
   updateVideoDebug();
   scheduleDebugPanel();
   if (gestureTip) {
@@ -440,16 +448,17 @@ function loadDanceVideo() {
   ensureVideoPlaying('boot');
   unlockWeixinVideo(danceVideo, () => ensureVideoPlaying('boot-bridge-cb'));
   scheduleVideoRetry();
-  // If autoplay is still blocked after ~0.9s, tell the user a single tap wakes it up
-  // (and keep the animated poster visible until playback really renders).
+  // Android WeChat blocks gestureless autoplay on some devices. If playback still
+  // hasn't rendered its first frame after 0.6s, show an obvious centered tap-to-play
+  // button (hides itself once real playback starts).
   clearTimeout(waitHintTimer);
   waitHintTimer = setTimeout(() => {
-    if (!videoHasFrame && !videoLoadFailed && danceVideo.paused) {
-      if (hintEl) hintEl.dataset.waitHint = '1';
-      showHint('轻触画面立即播放', 0);
-      logTimeline('wait-hint-shown');
+    if (!videoHasFrame) {
+      showTapPlayButton();
+      if (spinnerEl) spinnerEl.classList.add('hide');
+      logTimeline('tap-play-shown');
     }
-  }, 900);
+  }, 600);
 }
 
 // ============================================================================
@@ -1175,6 +1184,14 @@ function bindGestures() {
     targetScale = Math.max(0.55, Math.min(1.85, targetScale * (e.deltaY > 0 ? 0.93 : 1.07)));
   }, { passive: true });
 
+  if (tapPlayBtn) {
+    tapPlayBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (videoHasFrame && !danceVideo.paused) return;
+      logTimeline('tap-play-click');
+      tryPlayVideoFromGesture();
+    });
+  }
   if (btnAudio) btnAudio.addEventListener('click', (e) => { e.stopPropagation(); toggleAudio(); });
   if (btnCam) btnCam.addEventListener('click', (e) => { e.stopPropagation(); startCamera(); });
   if (btnReset) btnReset.addEventListener('click', (e) => {

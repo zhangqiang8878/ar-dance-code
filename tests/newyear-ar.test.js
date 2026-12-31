@@ -30,7 +30,11 @@ test('newyear-ar H5 supports WeChat inline video, direct camera trigger, and ded
   assert.match(html, /window\.__NY_KICK__/);
   assert.match(html, /setInterval\(/);
   assert.match(html, /posterScan/);
-  // Direct autoplay without any modal startup dialog or start button, and no legacy WebXR overlay
+  // Centered fallback tap-to-play button for Android WeChat autoplay blocking
+  assert.match(html, /id="tap-play"/);
+  assert.match(html, /轻触播放/);
+  assert.match(html, /#tap-play \{[\s\S]*?top: 50%;/);
+  // Direct autoplay without any modal startup dialog, and no legacy WebXR overlay
   assert.doesNotMatch(html, /id="poster-loader"|id="btn-tap-play"|id="xr-overlay"|id="btn-xr"/);
 
   // Boot simply imports the dedicated zero-dependency engine; old Three.js / lite files are gone
@@ -66,7 +70,9 @@ test('newyear-ar H5 supports WeChat inline video, direct camera trigger, and ded
   assert.match(engineJs, /if \(!isPlaybackRolling\(\)\) return;/);
   assert.match(engineJs, /addEventListener\('playing'/);
   assert.match(engineJs, /if \(!danceVideo\.paused && videoHasFrame\) return;/);
-  assert.match(engineJs, /轻触画面立即播放/);
+  assert.match(engineJs, /showTapPlayButton\(\)/);
+  assert.match(engineJs, /tap-play-shown/);
+  assert.match(engineJs, /tap-play-click/);
   assert.match(engineJs, /debug-panel/);
   assert.match(engineJs, /__NY_TIMELINE__/);
   // Single GL context on the real canvas; software renderers downgrade to 2D tier

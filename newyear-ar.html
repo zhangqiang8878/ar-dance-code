@@ -188,6 +188,51 @@
     #spinner.hide { opacity: 0; }
     @keyframes spin { to { transform: rotate(360deg); } }
 
+    /* Fallback only: shown centered when WeChat blocks autoplay so the tap is obvious */
+    #tap-play {
+      position: fixed; left: 50%; top: 50%;
+      transform: translate(-50%, -50%) scale(0.9);
+      z-index: 17; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+      width: 132px; height: 132px; padding: 0; margin: 0;
+      border-radius: 50%; border: 2px solid rgba(255, 240, 190, 0.96);
+      background: radial-gradient(circle at 35% 26%, #f34a5e 0%, #cc203c 46%, #851027 100%);
+      color: #fff9e8; font-family: inherit; cursor: pointer;
+      box-shadow: 0 0 0 8px rgba(255, 209, 102, 0.16), 0 0 32px rgba(255, 196, 70, 0.72), inset 0 2px 10px rgba(255, 255, 255, 0.28);
+      -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+      opacity: 0; visibility: hidden; pointer-events: none;
+      transition: opacity 0.22s ease, visibility 0.22s ease, transform 0.22s ease;
+    }
+    #tap-play.show {
+      opacity: 1; visibility: visible; pointer-events: auto;
+      transform: translate(-50%, -50%) scale(1);
+      animation: tapGlow 1.8s ease-in-out infinite;
+    }
+    #tap-play.show:active { transform: translate(-50%, -50%) scale(0.94); }
+    #tap-play::before, #tap-play::after {
+      content: ''; position: absolute; inset: -7px; border-radius: 50%;
+      border: 2px solid rgba(255, 224, 150, 0.78); pointer-events: none; opacity: 0;
+    }
+    #tap-play.show::before { animation: tapRing 2s ease-out infinite; }
+    #tap-play.show::after { animation: tapRing 2s ease-out 0.7s infinite; }
+    #tap-play .tap-icon {
+      width: 46px; height: 46px; border-radius: 50%;
+      display: inline-flex; align-items: center; justify-content: center; padding-left: 3px;
+      background: rgba(255, 248, 225, 0.96); color: #a4132b;
+      font-size: 22px; line-height: 1; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+    }
+    #tap-play .tap-label {
+      font-size: 17px; font-weight: 800; letter-spacing: 1px;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+    }
+    @keyframes tapRing {
+      0% { transform: scale(1); opacity: 0.78; }
+      100% { transform: scale(1.42); opacity: 0; }
+    }
+    @keyframes tapGlow {
+      0%, 100% { box-shadow: 0 0 0 8px rgba(255, 209, 102, 0.16), 0 0 28px rgba(255, 196, 70, 0.64), inset 0 2px 10px rgba(255, 255, 255, 0.28); }
+      50% { box-shadow: 0 0 0 13px rgba(255, 209, 102, 0.08), 0 0 44px rgba(255, 210, 110, 0.92), inset 0 2px 10px rgba(255, 255, 255, 0.28); }
+    }
+
     /* Avoid backdrop-filter blur over live 60fps camera+WebGL to keep WeChat WebView GPU fast */
     #brand-badge {
       position: fixed; top: calc(14px + env(safe-area-inset-top)); left: 14px; z-index: 15;
@@ -271,6 +316,10 @@
     </div>
 
     <div id="hint"></div>
+    <button id="tap-play" type="button" aria-label="轻触播放">
+      <span class="tap-icon" aria-hidden="true">▶</span>
+      <span class="tap-label">轻触播放</span>
+    </button>
     <div id="gesture-tip">单指拖动调整位置 · 双指缩放大小 · 点右上角开原声</div>
   </div>
 

@@ -36,14 +36,14 @@ test('newyear-ar H5 supports WeChat inline video, direct camera trigger, and Web
   assert.match(supportJs, /getUserMedia/);
   assert.match(supportJs, /environment/);
 
-  // 3D volumetric holographic depth features
-  assert.match(webglJs, /createReliefGeometry/);
-  assert.match(webglJs, /const DEPTH_ECHO_FRAG/);
-  assert.match(webglJs, /const FLOOR_HOLO_FRAG/);
-  assert.match(webglJs, /const BEAM_CONE_FRAG/);
-  assert.match(webglJs, /orbitRing1/);
-  assert.match(webglJs, /deviceorientation/);
+  // Solid non-translucent cutout video + 3D feature-point plane-scanning floor base
+  assert.match(html, /id="scan-canvas"/);
+  assert.match(webglJs, /gl_FragColor = vec4\(rgb, alpha\);/);
+  assert.match(webglJs, /const FLOOR_SCAN_PLANE_FRAG/);
+  assert.match(webglJs, /PhysicalAnchorTracker/);
+  assert.match(webglJs, /featurePins/);
   assert.match(webglJs, /startCamera\(\)/);
+  assert.doesNotMatch(webglJs, /DEPTH_ECHO_FRAG|BEAM_CONE_FRAG|AURA_FRAG/);
 
   // WebGL1/2D fallback
   assert.match(liteJs, /getContext\('webgl'/);

@@ -155,19 +155,8 @@ function initWebGL1() {
         if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
         vec3 rgb = texture2D(uTex, vec2(clamp(uv.x, 0.004, 0.996) * 0.5, clamp(uv.y, 0.004, 0.996))).rgb;
         float a = smoothstep(0.06, 0.92, sAlpha(uv));
-        float aEcho = sAlpha(uv + vec2(0.024 * sin(uTime * 0.9), 0.008));
-        if (a < 0.02 && aEcho < 0.08) discard;
-        float outA = (sAlpha(uv + vec2(0.01, 0.0)) + sAlpha(uv - vec2(0.01, 0.0)) + sAlpha(uv + vec2(0.0, 0.01)) + sAlpha(uv - vec2(0.0, 0.01))) * 0.25;
-        float rim = smoothstep(0.02, 0.4, a - outA);
-        vec3 gold = vec3(1.0, 0.80, 0.30);
-        vec3 cyan = vec3(0.22, 0.90, 1.0);
-        vec3 col = rgb + mix(cyan, gold, uv.y) * rim * 0.38;
-        float scan = sin(uv.y * 420.0 + uTime * 2.0) * 0.015;
-        col += cyan * scan;
-        vec3 echoCol = mix(gold, cyan, 0.45);
-        vec3 finalCol = mix(echoCol, col, smoothstep(0.04, 0.3, a));
-        float finalA = max(a, aEcho * 0.28);
-        gl_FragColor = vec4(finalCol, finalA);
+        if (a < 0.02) discard;
+        gl_FragColor = vec4(rgb, a);
       }
     `;
     const compile = (type, src) => {

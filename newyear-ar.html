@@ -39,6 +39,10 @@
       transition: opacity 0.3s ease;
     }
     #fallback-stage.show { opacity: 1; }
+    #scan-canvas {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      z-index: 2; pointer-events: none;
+    }
     #gl { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 
     #spinner {
@@ -64,6 +68,14 @@
     #brand-badge .spark {
       width: 8px; height: 8px; border-radius: 50%;
       background: #ffd166; box-shadow: 0 0 10px #ffd166;
+    }
+    #brand-badge.anchored {
+      border-color: rgba(52, 211, 153, 0.65);
+      background: rgba(6, 32, 24, 0.74);
+      color: #a7f3d0;
+    }
+    #brand-badge.anchored .spark {
+      background: #34d399; box-shadow: 0 0 10px #34d399;
     }
 
     #top-bar {
@@ -126,20 +138,21 @@
       disablepictureinpicture preload="auto" loop aria-hidden="true"></video>
     <video id="cam" autoplay muted playsinline webkit-playsinline x5-playsinline="true"></video>
     <div id="fallback-stage"></div>
+    <canvas id="scan-canvas"></canvas>
     <div id="gl"></div>
     <div id="spinner"></div>
 
-    <div id="brand-badge"><span class="spark"></span><span>新年快乐 · 3D全息AR</span></div>
+    <div id="brand-badge"><span class="spark"></span><span id="badge-text">新年快乐 AR · 平面特征扫描中</span></div>
 
     <div id="top-bar">
       <button id="btn-xr" class="mini-btn hidden" type="button">空间AR</button>
       <button id="btn-cam" class="mini-btn hidden" type="button">📷 开相机</button>
       <button id="btn-audio" class="mini-btn accent" type="button">🔇 开声</button>
-      <button id="btn-reset" class="mini-btn" type="button">↻ 复位</button>
+      <button id="btn-reset" class="mini-btn" type="button">↻ 重扫</button>
     </div>
 
     <div id="hint"></div>
-    <div id="gesture-tip">左右滑动旋转立体视角 · 双指缩放/拖动 · 点右上角开原声</div>
+    <div id="gesture-tip">轻点桌面/地面锚定 · 左右滑转视角 · 双指缩放 · 点右上角开原声</div>
   </div>
 
   <div id="xr-overlay">

@@ -148,10 +148,29 @@ def main():
         f"crop [{cx0}:{cx1}, {cy0}:{cy1}] ({crop_w}x{crop_h}) -> SBS {out_w*2}x{out_h}"
     )
 
-    # Save smiling poster from late frame (~85% through video where he points & smiles)
+    # Save smiling hologram poster from late frame (~85% through video where he points & smiles)
     poster_idx = min(n_frames - 1, int(n_frames * 0.85))
     os.makedirs(os.path.dirname(os.path.abspath(args.poster)), exist_ok=True)
-    cv2.imwrite(args.poster, frames_bgr[poster_idx][cy0:cy1, cx0:cx1], [cv2.IMWRITE_JPEG_QUALITY, 92])
+    p_rgb = cv2.cvtColor(frames_bgr[poster_idx][cy0:cy1, cx0:cx1], cv2.COLOR_BGR2RGB)
+    p_rgb = cv2.resize(p_rgb, (out_w, out_h), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+    p_a = cv2.resize(np.clip(alphas[poster_idx][cy0:cy1, cx0:cx1], 0.0, 1.0), (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+    yy, xx = np.mgrid[0:out_h, 0:out_w].astype(np.float32)
+    nx, ny = xx / out_w, yy / out_h
+    bg_top = np.array([13, 21, 34], np.float32) / 255.0
+    bg_bot = np.array([4, 6, 11], np.float32) / 255.0
+    poster_bg = bg_top[None, None, :] * (1.0 - ny[..., None]) + bg_bot[None, None, :] * ny[..., None]
+    pd = np.sqrt(((nx - 0.5) / 0.46) ** 2 + ((ny - 0.55) / 0.58) ** 2)
+    poster_bg = poster_bg + np.array([0.05, 0.28, 0.38], np.float32) * np.exp(-pd * pd * 2.2)[..., None] * 0.55
+    p_glow = np.exp(-(((nx - 0.5) / 0.36) ** 2 + ((ny - 0.93) / 0.09) ** 2))[..., None]
+    poster_bg = poster_bg + np.array([0.12, 0.42, 0.52], np.float32) * p_glow * 0.35
+    p_rim = np.clip(p_a - cv2.GaussianBlur(p_a, (0, 0), max(2, out_w // 80)), 0.0, 1.0)
+    poster = p_rgb * p_a[..., None] + poster_bg * (1.0 - p_a[..., None])
+    poster = np.clip(poster + np.array([0.18, 0.88, 1.0], np.float32) * p_rim[..., None] * 0.55, 0.0, 1.0)
+    cv2.imwrite(
+        args.poster,
+        cv2.cvtColor((poster * 255.0).astype(np.uint8), cv2.COLOR_RGB2BGR),
+        [cv2.IMWRITE_JPEG_QUALITY, 92],
+    )
 
     # Write Side-by-Side Alpha-Split lossless-ish intermediate video (MJPG in AVI for fast handoff to ffmpeg H.264)
     os.makedirs(os.path.dirname(os.path.abspath(args.output_raw)), exist_ok=True)

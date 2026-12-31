@@ -34,7 +34,7 @@
 
 ## 魏总全息热舞 AR 码（H5 物理特征点锚定）
 
-入口 [wei-dance.html](wei-dance.html)（原二维码指向 `wei-dance.html`，微信「扫一扫」打开普通 URL 链接即可体验，无需小程序码、无需实体追踪卡），播放左右拼接 Alpha 透明全息视频 `public/videos/wei-dance-sbs.mp4`（自带 AAC 原声）。
+入口 [wei-dance.html](wei-dance.html)（原二维码指向 `wei-dance.html`，微信「扫一扫」直接打开普通 HTTPS 链接即可体验，无需小程序码、无需实体追踪卡）。人物为**真人视频全息广告牌**（2D 面向镜头的透明人物，不是可绕行的三维模型）：播放左右拼接 Alpha 透明高清全息视频 `public/videos/wei-holo-sbs-web.mp4`（1312×1024，单眼 656×1024，H.264 High / yuv420p / faststart，约 2.5MB），原声为独立音轨 `public/audio/wei-dance.m4a`（`<audio>` 同步循环，默认静音，点「开声」开启）。首屏使用暗底全息海报 `public/videos/wei-dance-poster.jpg`。
 
 针对需求“触发相机授权展示全息视频；**如果能扫描到物理实景位置，则实现虚拟固定**”：
 
@@ -42,9 +42,22 @@
 2. **扫描真实物理特征位置**：实时在画面里检测角点纹理，并用刚体模型引导的模板匹配验证这些特征点能否持续跟踪（约 0.7s 验证）。白墙、纯色桌面等无纹理画面不会触发自动锁定。
 3. **固定到物理特征簇本身**：锁定一组真实物理特征点（约 20 个参考模板），每帧跟踪同一组点，把全息人物底座沿射线吸附到这批物理点当前的屏幕位置，并根据点簇间距（透视大小）调整深度缩放——因此移动镜头时人物跟着实景特征走、不会钉在屏幕中央，手机靠近物理面时人物按透视变大。
 4. **丢失与手动交互**：跟踪特征大面积丢失（如镜头完全转开超过 0.45 秒）时明确退回「未固定」重新扫描，绝不跳回屏幕中央冒充固定。未固定或已固定状态下轻点屏幕可选点固定（点击处纹理不足会提示并不强行锁定，或吸附到附近真实特征点）；双指缩放大小、单指拖动微调朝向、「开声」按钮开启原声、「重扫」重新寻找物理位置。
-5. **WebXR 真 SLAM（仅支持的浏览器）**：若设备浏览器支持 `immersive-ar`（如安卓 Chrome 的 ARCore），右上角会出现「WebXR SLAM」按钮，可切换到原生无标记三维空间定位。
+5. **全息光效**：`SBS_FRAG` 保留原视频 RGB 肤色与衣着（保证像本人），叠加青色轮廓光、轻微扫描线与上升扫描带；另有 `AURA_FRAG` 青色外发光、`FLOOR_GLOW_FRAG` 旋转地面光阵和环绕粒子；人物固定在锚点上，光效随时间脉动。
+6. **WebXR 真 SLAM（仅支持的浏览器）**：若设备浏览器支持 `immersive-ar`（如安卓 Chrome 的 ARCore），右上角会出现「WebXR SLAM」按钮，可切换到原生无标记三维空间定位。
 
-说明边界：非 WebXR 分支属于**视觉物理特征点锚定**（跟踪真实图像特征簇 + 透视尺度估计），在特征簇留在画面内时固定观感直观且稳定；它不是 ARKit/ARCore 级三维网格 SLAM，无法保证镜头完全离开原区域后仍在未知区域保持三维坐标。若需微信内完整三维 SLAM，仓库仍保留原生小程序工程 [`wechat-miniprogram/`](wechat-miniprogram/)（见 [`docs/wei-miniprogram-ar.md`](docs/wei-miniprogram-ar.md)）。
+说明边界：非 WebXR 分支属于**视觉物理特征点锚定**（跟踪真实图像特征簇 + 透视尺度估计），在特征簇留在画面内时固定观感直观且稳定；它不是 ARKit/ARCore 级三维网格 SLAM，无法保证镜头完全离开原区域后仍在未知区域保持三维坐标。**当前方案不使用微信小程序**；仓库里的原生小程序工程 [`wechat-miniprogram/`](wechat-miniprogram/) 仅作历史技术储备保留，不是二维码入口，也不参与本次发布流程。
+
+重新生成高清全息素材（可选，源视频 `魏总跳舞.mp4`，需带 BiRefNet 的 Python 环境）：
+
+```bash
+python scripts/matte-wei-video.py --input 魏总跳舞.mp4 --output-raw wei_sbs_raw.avi \
+  --poster public/videos/wei-dance-poster.jpg --check wei_check.jpg --target-height 1024
+ffmpeg -y -i wei_sbs_raw.avi \
+  -vf "scale=in_range=full:out_range=limited,format=yuv420p" \
+  -c:v libx264 -preset slow -crf 19 -pix_fmt yuv420p -profile:v high -level 4.1 \
+  -g 48 -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
+  -movflags +faststart public/videos/wei-holo-sbs-web.mp4
+```
 
 ```bash
 npm test

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { computeRealCameraFov } from './ar/worldCameraTracker.js';
 import { PhysicalAnchorTracker } from './ar/physicalAnchorTracker.js';
 
-const VIDEO_URL = './videos/wei-holo-sbs-web.mp4';
+const VIDEO_URL = './videos/wei-holo-sbs-web.mp4?v=2';
 const AUDIO_URL = './audio/wei-dance.m4a';
 const SUBJECT_HEIGHT = 1.5; // World units of hologram figure height
 
@@ -79,6 +79,7 @@ const SBS_FRAG = /* glsl */ `
   precision highp float;
   uniform sampler2D uVideoTex;
   uniform vec2 uTexelSize;
+  uniform float uTime;
   varying vec2 vUv;
 
   float sampleAlpha(vec2 uv) {
@@ -105,7 +106,75 @@ const SBS_FRAG = /* glsl */ `
     alpha *= borderX * borderTop;
     if (alpha < 0.015) discard;
 
-    gl_FragColor = vec4(rgb, alpha);
+    // Cyan hologram rim + subtle scanlines; face/clothing RGB stays natural so he still looks like himself
+    float o1 = sampleAlpha(vUv + vec2(0.0075, 0.0));
+    float o2 = sampleAlpha(vUv - vec2(0.0075, 0.0));
+    float o3 = sampleAlpha(vUv + vec2(0.0, 0.0075));
+    float o4 = sampleAlpha(vUv - vec2(0.0, 0.0075));
+    float aOuter = (o1 + o2 + o3 + o4) * 0.25;
+    float rim = smoothstep(0.02, 0.42, aAvg - aOuter);
+    vec3 holo = vec3(0.18, 0.88, 1.0);
+    float scan = sin(vUv.y * 620.0);
+    float sweepPos = 1.0 - fract(uTime * 0.11);
+    float band = smoothstep(0.05, 0.0, abs(vUv.y - sweepPos));
+    vec3 col = rgb;
+    col += holo * rim * 0.34;
+    col += holo * scan * 0.018;
+    col += holo * band * 0.075;
+    col *= 1.0 + band * 0.05;
+
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+const AURA_FRAG = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uVideoTex;
+  uniform float uTime;
+  varying vec2 vUv;
+
+  float sampleAlpha(vec2 uv) {
+    vec2 aUv = vec2(0.5 + clamp(uv.x, 0.003, 0.997) * 0.5, clamp(uv.y, 0.002, 0.998));
+    vec3 c = texture2D(uVideoTex, aUv).rgb;
+    return dot(c, vec3(0.299, 0.587, 0.114));
+  }
+
+  void main() {
+    float sum = sampleAlpha(vUv) * 1.5;
+    for (int i = 0; i < 8; i++) {
+      float a = float(i) * 0.785398;
+      vec2 dir = vec2(cos(a), sin(a) * 1.55);
+      sum += sampleAlpha(vUv + dir * 0.018) * 0.8;
+      sum += sampleAlpha(vUv + dir * 0.034) * 0.35;
+    }
+    float glow = smoothstep(0.045, 0.55, sum / 10.7);
+    float shimmer = 0.82 + 0.18 * sin(uTime * 3.1 + vUv.y * 14.0);
+    vec3 col = mix(vec3(0.06, 0.62, 1.0), vec3(0.35, 1.0, 0.92), clamp(vUv.y * 1.1, 0.0, 1.0));
+    gl_FragColor = vec4(col, glow * 0.5 * shimmer);
+  }
+`;
+
+const FLOOR_GLOW_FRAG = /* glsl */ `
+  precision highp float;
+  uniform float uTime;
+  varying vec2 vUv;
+
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = length(p);
+    if (r > 1.0) discard;
+    float ang = atan(p.y, p.x);
+    float disc = exp(-r * 3.4) * 0.3;
+    float ring1 = 1.0 - smoothstep(0.0, 0.018, abs(r - 0.58));
+    float ring2 = 1.0 - smoothstep(0.0, 0.012, abs(r - 0.78));
+    float ring3 = 1.0 - smoothstep(0.0, 0.02, abs(r - 0.38));
+    float arcs1 = step(0.55, fract(ang / 6.2831853 * 12.0 + uTime * 0.06)) * ring1;
+    float arcs2 = step(0.6, fract(ang / 6.2831853 * 24.0 - uTime * 0.11)) * ring2;
+    float ticks = step(0.86, fract(ang / 6.2831853 * 48.0)) * (1.0 - smoothstep(0.0, 0.05, abs(r - 0.92)));
+    float glow = disc + ring1 * 0.12 + ring2 * 0.16 + ring3 * 0.2 + arcs1 * 0.28 + arcs2 * 0.3 + ticks * 0.25;
+    vec3 col = mix(vec3(0.10, 0.72, 1.0), vec3(0.35, 1.0, 0.86), 0.5 + 0.5 * sin(ang * 2.0 + uTime));
+    float pulse = 0.88 + 0.12 * sin(uTime * 2.6);
+    gl_FragColor = vec4(col, glow * pulse * 0.95);
   }
 `;
 
@@ -162,10 +231,12 @@ scene.add(anchor);
 const figurePivot = new THREE.Group();
 anchor.add(figurePivot);
 
+const texelSize = { value: new THREE.Vector2(1 / 656, 1 / 1024) };
 const sbsMaterial = new THREE.ShaderMaterial({
   uniforms: {
     uVideoTex: { value: videoTexture },
-    uTexelSize: { value: new THREE.Vector2(1 / 560, 1 / 864) },
+    uTexelSize: texelSize,
+    uTime: { value: 0 },
   },
   vertexShader: VERT_SRC,
   fragmentShader: SBS_FRAG,
@@ -174,18 +245,105 @@ const sbsMaterial = new THREE.ShaderMaterial({
   depthWrite: true,
 });
 const subjectMesh = new THREE.Mesh(
-  new THREE.PlaneGeometry(SUBJECT_HEIGHT * (560 / 864), SUBJECT_HEIGHT).translate(0, SUBJECT_HEIGHT / 2, 0),
+  new THREE.PlaneGeometry(SUBJECT_HEIGHT * (656 / 1024), SUBJECT_HEIGHT).translate(0, SUBJECT_HEIGHT / 2, 0),
   sbsMaterial
 );
 subjectMesh.renderOrder = 3;
 figurePivot.add(subjectMesh);
+
+const auraMaterial = new THREE.ShaderMaterial({
+  uniforms: {
+    uVideoTex: { value: videoTexture },
+    uTime: { value: 0 },
+  },
+  vertexShader: VERT_SRC,
+  fragmentShader: AURA_FRAG,
+  transparent: true,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const auraMesh = new THREE.Mesh(subjectMesh.geometry.clone(), auraMaterial);
+auraMesh.position.z = -0.006;
+auraMesh.renderOrder = 2;
+figurePivot.add(auraMesh);
+
+const floorGlowMat = new THREE.ShaderMaterial({
+  uniforms: { uTime: { value: 0 } },
+  vertexShader: VERT_SRC,
+  fragmentShader: FLOOR_GLOW_FRAG,
+  transparent: true,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const floorGlow = new THREE.Mesh(
+  new THREE.CircleGeometry(SUBJECT_HEIGHT * 0.52, 64).rotateX(-Math.PI / 2),
+  floorGlowMat
+);
+floorGlow.position.y = 0.002;
+floorGlow.renderOrder = 0;
+anchor.add(floorGlow);
 
 const floorRingMat = new THREE.MeshBasicMaterial({
   color: 0x38e8ff, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false,
 });
 const floorRing = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.375, 64).rotateX(-Math.PI / 2), floorRingMat);
 floorRing.position.y = 0.004;
+floorRing.renderOrder = 1;
 anchor.add(floorRing);
+
+const PARTICLE_COUNT = 36;
+const particlePositions = new Float32Array(PARTICLE_COUNT * 3);
+const particleSeeds = [];
+for (let i = 0; i < PARTICLE_COUNT; i++) {
+  particleSeeds.push({
+    angle: (i / PARTICLE_COUNT) * Math.PI * 2 + (i % 5) * 0.13,
+    radius: 0.18 + (((i * 37) % 100) / 100) * 0.52,
+    phase: ((i * 53) % 100) / 100,
+    speed: 0.08 + (((i * 29) % 100) / 100) * 0.14,
+    swirl: 0.15 + (((i * 17) % 100) / 100) * 0.35,
+  });
+}
+function createParticleTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.3, 'rgba(255,255,255,0.75)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+const particleGeo = new THREE.BufferGeometry();
+particleGeo.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
+const particleMat = new THREE.PointsMaterial({
+  color: 0x7ff3ff, map: createParticleTexture(), size: 0.024, sizeAttenuation: true, transparent: true,
+  opacity: 0.85, alphaTest: 0.02, depthWrite: false, blending: THREE.AdditiveBlending,
+});
+const particles = new THREE.Points(particleGeo, particleMat);
+particles.frustumCulled = false;
+particles.renderOrder = 4;
+anchor.add(particles);
+
+function updateHoloEffects(t) {
+  sbsMaterial.uniforms.uTime.value = t;
+  auraMaterial.uniforms.uTime.value = t;
+  floorGlowMat.uniforms.uTime.value = t;
+  const pos = particleGeo.attributes.position;
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    const s = particleSeeds[i];
+    const life = (s.phase + t * s.speed) % 1;
+    const ang = s.angle + t * s.swirl;
+    const rad = s.radius * (0.55 + 0.45 * (1 - life));
+    pos.setXYZ(i, Math.cos(ang) * rad, 0.04 + life * 1.35, Math.sin(ang) * rad * 0.55);
+  }
+  pos.needsUpdate = true;
+}
 
 const shadowMesh = new THREE.Mesh(
   new THREE.PlaneGeometry(SUBJECT_HEIGHT * 0.7, SUBJECT_HEIGHT * 0.5).rotateX(-Math.PI / 2),
@@ -210,9 +368,12 @@ function syncVideoAspect() {
   const singleW = danceVideo.videoWidth * 0.5;
   const singleH = danceVideo.videoHeight;
   const aspect = THREE.MathUtils.clamp(singleW / singleH, 0.35, 1.4);
-  sbsMaterial.uniforms.uTexelSize.value.set(1 / singleW, 1 / singleH);
+  texelSize.value.set(1 / singleW, 1 / singleH);
+  const nextGeo = new THREE.PlaneGeometry(SUBJECT_HEIGHT * aspect, SUBJECT_HEIGHT).translate(0, SUBJECT_HEIGHT / 2, 0);
   subjectMesh.geometry.dispose();
-  subjectMesh.geometry = new THREE.PlaneGeometry(SUBJECT_HEIGHT * aspect, SUBJECT_HEIGHT).translate(0, SUBJECT_HEIGHT / 2, 0);
+  subjectMesh.geometry = nextGeo;
+  auraMesh.geometry.dispose();
+  auraMesh.geometry = nextGeo.clone();
 }
 
 function resizeAll() {
@@ -764,6 +925,7 @@ async function startWebXr() {
 
     renderer.setAnimationLoop((time, frame) => {
       if (!frame || !xrSession) return;
+      updateHoloEffects(time * 0.001);
       const viewerPose = frame.getViewerPose(xrRefSpace);
       if (!viewerPose) return;
       xrViewerMatrix.fromArray(viewerPose.transform.matrix);
@@ -919,6 +1081,7 @@ function animate() {
   const elapsed = clock.elapsedTime;
   const nowMs = performance.now();
 
+  updateHoloEffects(elapsed);
   processVisionTick(nowMs);
 
   if (!videoHasFrame && danceVideo.readyState >= 2 && !danceVideo.paused && danceVideo.currentTime > 0.02) {
@@ -984,6 +1147,10 @@ document.addEventListener('visibilitychange', () => {
     if (cameraActive && camEl.paused) camEl.play().catch(() => {});
   }
 });
+document.addEventListener('WeixinJSBridgeReady', () => {
+  ensureVideoPlaying();
+  if (cameraActive && camEl.paused) camEl.play().catch(() => {});
+}, false);
 window.addEventListener('pagehide', () => {
   stopCamera();
   danceVideo.pause();

@@ -32,10 +32,25 @@ test('wei-dance H5 anchors only on tracked physical features, never fake-timer o
   assert.doesNotMatch(html, /ar-card-wei-dance/);
 });
 
-test('Hologram SBS video and AR QR code outputs exist', () => {
+test('wei-dance hologram shader adds cyan rim, aura, floor glow and particles while keeping natural face RGB', () => {
+  const js = fs.readFileSync(path.join(ROOT, 'src', 'wei-dance.js'), 'utf8');
+  assert.match(js, /wei-holo-sbs-web\.mp4\?v=2/);
+  assert.match(js, /uniform float uTime;/);
+  assert.match(js, /col \+= holo \* rim \* 0\.34/);
+  assert.match(js, /const AURA_FRAG/);
+  assert.match(js, /const FLOOR_GLOW_FRAG/);
+  assert.match(js, /const PARTICLE_COUNT = 36/);
+  assert.match(js, /function updateHoloEffects\(t\)/);
+  assert.match(js, /updateHoloEffects\(elapsed\)/);
+  assert.match(js, /updateHoloEffects\(time \* 0\.001\)/);
+  assert.match(js, /auraMesh\.geometry = nextGeo\.clone\(\)/);
+});
+
+test('Hologram SBS video, poster and AR QR code outputs exist', () => {
   const videoPath = path.join(ROOT, 'public', 'videos', 'wei-holo-sbs-web.mp4');
-  assert.ok(fs.statSync(videoPath).size > 700_000);
+  assert.ok(fs.statSync(videoPath).size > 2_000_000);
   assert.ok(fs.statSync(path.join(ROOT, 'public/audio/wei-dance.m4a')).size > 50_000);
+  assert.ok(fs.statSync(path.join(ROOT, 'public/videos/wei-dance-poster.jpg')).size > 20_000);
   const head = Buffer.alloc(12);
   const fd = fs.openSync(videoPath, 'r');
   fs.readSync(fd, head, 0, 12, 0);
